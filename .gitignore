@@ -1,0 +1,21 @@
+.build/
+.swiftpm/
+build/
+.DS_Store
+
+# Local signing and distribution
+*.p8
+*.p12
+*.pfx
+*.cer
+*.csr
+*.certSigningRequest
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.keychain*
+*.dmg
+*.app/
+.env
+.env.*

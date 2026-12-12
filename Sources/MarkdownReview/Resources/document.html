@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; script-src 'nonce-__REVIEW_NONCE__'; __STYLE_POLICY__; base-uri 'none'; form-action 'none'">
+<style nonce="__REVIEW_NONCE__">
+  :root {
+    color-scheme: light;
+    --ink: #25231f;
+    --muted: #746e63;
+    --line: #e8e2d8;
+    --accent: #a53d27;
+    --accent-wash: #faeae2;
+    --paper: #fcfbf8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.75 -apple-system, sans-serif; }
+  main { width: min(100%, 780px); margin: 0 auto; padding: 45px 55px 95px; overflow-wrap: anywhere; }
+  h1, h2, h3, h4, h5, h6 { line-height: 1.2; letter-spacing: -.023em; margin: 1.45em 0 .42em; }
+  h1 { font: 400 3.05rem/1.06 "New York", Georgia, serif; letter-spacing: -.046em; margin: 0 0 .43em; }
+  h2 { font-size: 1.53rem; margin-top: 1.65em; padding-top: .65em; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.15rem; }
+  p { margin: 0 0 1em; }
+  p, li { color: #423d36; }
+  strong { color: var(--ink); }
+  ul, ol { padding-left: 1.45em; margin: .42em 0 1.15em; }
+  li > p { margin-bottom: .25em; }
+  li > ul, li > ol { margin-bottom: .3em; }
+  li.task { list-style: none; position: relative; }
+  li.task input { position: absolute; left: -1.6em; top: .48em; accent-color: var(--accent); }
+  blockquote { margin: 1.3em 0; padding: 8px 17px; background: #f4f0e9; border-left: 3px solid #b5866f; }
+  blockquote > :last-child { margin-bottom: 0; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 1.75em 0; }
+  code { font: .86em ui-monospace, SFMono-Regular, Menlo, monospace; background: #f1ede6; padding: .14em .34em; border-radius: 4px; }
+  pre { position: relative; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: #f5f2ec; white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre > code { background: none; padding: 0; }
+  .language { display: block; color: var(--muted); font: 10px/1.5 ui-monospace, monospace; margin-bottom: 7px; user-select: none; }
+  .link { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
+  .table-scroll { overflow: auto; margin: 1.25em 0; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 12px; min-width: 90px; }
+  tbody tr:last-child td { border-bottom: 0; }
+  th { background: #f5f2ec; font-weight: 650; }
+  [data-align="center"] { text-align: center; }
+  [data-align="right"] { text-align: right; }
+  figure[data-kind="mermaid"] { margin: 1.25em 0; }
+  [data-diagram] { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: white; cursor: pointer; }
+  [data-diagram] img { display: block; max-width: 100%; height: auto; margin: auto; }
+  [data-kind="mermaid"] figcaption { color: var(--muted); font-size: 13px; }
+  [data-kind="mermaid"] pre { margin: .3em 0 0; }
+  .anchor { position: relative; }
+  .anchor-button { position: absolute; z-index: 1; top: .18em; right: -32px; width: 23px; height: 23px; padding: 0; display: grid; place-items: center; border: 1px solid #e3d8c9; border-radius: 5px; background: var(--paper); color: var(--accent); font: 17px/1 -apple-system, sans-serif; opacity: 0; cursor: pointer; user-select: none; }
+  .anchor-button::before { content: '+'; }
+  .anchor:hover > .anchor-button, .anchor-button:focus-visible, .anchor[data-marked] > .anchor-button { opacity: 1; }
+  .anchor-button:hover, .anchor[data-marked] > .anchor-button { background: var(--accent-wash); border-color: #e6bdad; }
+  :is(td, th, [data-kind="image"]) > .anchor-button { right: 4px; top: 4px; }
+  [data-kind="image"] { display: inline-block; vertical-align: middle; max-width: 100%; cursor: pointer; }
+  [data-kind="image"] img { display: block; max-width: 100%; max-height: 540px; border: 1px solid var(--line); border-radius: 8px; object-fit: contain; }
+  .image-placeholder { display: block; border: 1px dashed var(--line); border-radius: 7px; color: var(--muted); padding: 10px 35px 10px 12px; font-size: 13px; }
+  .anchor[data-active-block] { outline: 2px solid #d68b73; outline-offset: 4px; border-radius: 3px; }
+  .anchor[data-block-mark]:not([data-active-block]) { outline: 1px solid #e9c2b3; outline-offset: 3px; border-radius: 3px; }
+  ::selection { background: #f8cbb9; color: #30241d; }
+  ::highlight(review-comments) { background: #f8e0d3; color: #30241d; }
+  ::highlight(review-active) { background: #f7c2ad; color: #30241d; }
+  #selection-action { position: fixed; z-index: 5; white-space: nowrap; background: #29241f; color: white; border: 0; border-radius: 7px; padding: 8px 13px; font: 600 12px/1.2 -apple-system, sans-serif; box-shadow: 0 3px 12px #21180f30; cursor: pointer; }
+  #selection-action:hover { background: #51392e; }
+  #selection-action[hidden] { display: none; }
+  .empty-doc { color: var(--muted); }
+</style>
+</head>
+<body>
+<main id="document"><!--DOCUMENT--></main>
+<button type="button" id="selection-action" hidden>Comentar seleção</button>
+<script nonce="__REVIEW_NONCE__">
+  const documentBody = document.querySelector('#document');
+  const selectionAction = document.querySelector('#selection-action');
+  const textBlocks = [...documentBody.querySelectorAll('[data-text]')];
+
+  function textOffset(text, container, offset, fallback) {
+    if (!text.contains(container)) return fallback;
+    const before = document.createRange();
+    before.selectNodeContents(text);
+    before.setEnd(container, offset);
+    return before.toString().length;
+  }
+
+  function currentTargets() {
+    const selection = getSelection();
+    if (selection.isCollapsed || !selection.rangeCount) return [];
+    const range = selection.getRangeAt(0);
+    return textBlocks.flatMap(text => {
+      if (text.hidden || !range.intersectsNode(text)) return [];
+      const rendered = text.textContent;
+      const startUTF16 = textOffset(text, range.startContainer, range.startOffset, 0);
+      const endUTF16 = textOffset(text, range.endContainer, range.endOffset, rendered.length);
+      const quote = rendered.slice(startUTF16, endUTF16);
+      return quote.trim() ? [{ id: text.parentElement.id, selection: { startUTF16, endUTF16, quote } }] : [];
+    });
+  }
+
+  function openComment(targets) {
+    if (!targets.length) return;
+    window.webkit.messageHandlers.anchors.postMessage(JSON.stringify(targets));
+    getSelection().removeAllRanges();
+    selectionAction.hidden = true;
+  }
+
+  window.commentSelection = () => openComment(currentTargets());
+
+  function updateSelectionButton() {
+    const selection = getSelection();
+    const targets = currentTargets();
+    selectionAction.hidden = !targets.length;
+    if (!targets.length) return;
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const width = selectionAction.offsetWidth;
+    selectionAction.style.top = (rect.top > 45 ? rect.top - 38 : Math.min(innerHeight - 35, rect.bottom + 5)) + 'px';
+    selectionAction.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
+  }
+
+  document.addEventListener('selectionchange', updateSelectionButton);
+  window.addEventListener('scroll', updateSelectionButton, { passive: true });
+  window.addEventListener('resize', updateSelectionButton);
+  selectionAction.addEventListener('mousedown', event => event.preventDefault());
+  selectionAction.addEventListener('click', window.commentSelection);
+  documentBody.addEventListener('click', event => {
+    const button = event.target.closest('[data-target]');
+    if (button) {
+      openComment([{ id: button.dataset.target }]);
+      return;
+    }
+    const visual = event.target.closest('[data-kind="image"], [data-diagram]');
+    if (visual && getSelection().isCollapsed) openComment([{ id: visual.closest('.anchor').id }]);
+  });
+  documentBody.addEventListener('error', event => {
+    if (event.target.tagName !== 'IMG') return;
+    const placeholder = document.createElement('span');
+    placeholder.className = 'image-placeholder';
+    placeholder.textContent = event.target.alt;
+    event.target.replaceWith(placeholder);
+  }, true);
+
+  function rangeFor(text, selection) {
+    const range = document.createRange();
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    let hasStart = false;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const end = offset + node.length;
+      if (!hasStart && selection.startUTF16 <= end) {
+        range.setStart(node, selection.startUTF16 - offset);
+        hasStart = true;
+      }
+      if (hasStart && selection.endUTF16 <= end) {
+        range.setEnd(node, selection.endUTF16 - offset);
+        return range;
+      }
+      offset = end;
+    }
+    return null;
+  }
+
+  window.paintComments = (comments, active, jump) => {
+    for (const element of documentBody.querySelectorAll('[data-marked], [data-active-block]')) {
+      delete element.dataset.marked;
+      delete element.dataset.blockMark;
+      delete element.dataset.activeBlock;
+    }
+    const hasHighlights = Boolean(window.Highlight && CSS.highlights);
+    const savedRanges = [];
+    const activeRanges = [];
+
+    function mark(targets, isActive) {
+      for (const target of targets) {
+        const block = document.getElementById(target.id);
+        if (!block) continue;
+        block.dataset.marked = '';
+        if (hasHighlights && target.selection) {
+          const text = block.querySelector(':scope > [data-text]');
+          const range = text && rangeFor(text, target.selection);
+          if (range) {
+            (isActive ? activeRanges : savedRanges).push(range);
+            continue;
+          }
+        }
+        if (isActive) block.dataset.activeBlock = '';
+        else block.dataset.blockMark = '';
+      }
+    }
+
+    mark(comments, false);
+    mark(active, true);
+    if (hasHighlights) {
+      CSS.highlights.set('review-comments', new Highlight(...savedRanges));
+      CSS.highlights.set('review-active', new Highlight(...activeRanges));
+    }
+    if (jump && active.length) {
+      document.getElementById(active[0].id)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  };
+</script>
+</body>
+</html>
