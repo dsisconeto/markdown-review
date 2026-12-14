@@ -59,8 +59,15 @@ public struct ReviewSnapshot: Codable {
 }
 
 public struct MarkdownDocument {
+    public struct Section: Identifiable {
+        public let id: String
+        public let title: String
+        public let level: Int
+    }
+
     public let identity: DocumentIdentity
     public let html: String
+    public let sections: [Section]
     public let codeReviewItems: [CodeReviewItem]
     public let references: [String: SourceReference]
     public let format: ReviewInput.Format
@@ -75,9 +82,15 @@ public struct MarkdownDocument {
         let renderer = DocumentRenderer(source: input.source, codeReview: codeReview,
                                         references: snapshot.references ?? [:],
                                         localImage: { snapshot.localImages[$0] })
-        html = format == .markdown ? renderer.render(input.document)
-            : renderer.sourceText(input.source, format: format, language: snapshot.language, firstLine: snapshot.firstLine ?? 1)
+        if format == .markdown {
+            let metadata = input.frontMatter.map(renderer.renderFrontMatter) ?? ""
+            html = metadata + renderer.render(input.document)
+        } else {
+            html = renderer.sourceText(input.source, format: format, language: snapshot.language,
+                                       firstLine: snapshot.firstLine ?? 1)
+        }
         targets = renderer.targets
+        sections = renderer.sections
         codeReviewItems = renderer.codeReviewItems
         references = snapshot.references ?? [:]
     }
@@ -97,6 +110,7 @@ private struct MarkdownInput {
     let url: URL
     let bytes: Data
     let source: String
+    let frontMatter: YAMLFrontMatter?
 
     init(url: URL, bytes: Data? = nil) throws {
         self.url = url
@@ -105,9 +119,59 @@ private struct MarkdownInput {
             throw CocoaError(.fileReadInapplicableStringEncoding, userInfo: [NSFilePathErrorKey: url.path])
         }
         self.source = source
+        frontMatter = YAMLFrontMatter(source)
     }
 
-    var document: Document { Document(parsing: source, source: url) }
+    var document: Document {
+        // Keep the Markdown AST's line numbers aligned with the original file.
+        let markdown = frontMatter.map { String(repeating: "\n", count: $0.endLine) + $0.body } ?? source
+        return Document(parsing: markdown, source: url)
+    }
+}
+
+private struct YAMLFrontMatter {
+    let content: Substring
+    let excerpt: Substring
+    let body: Substring
+    let endLine: Int
+    let endColumn: Int
+
+    init?(_ source: String) {
+        guard source.hasPrefix("---"), let openingEnd = source.firstIndex(where: Self.isLineEnding),
+              source[..<openingEnd].trimmingCharacters(in: .whitespaces) == "---" else { return nil }
+        let start = source.index(after: openingEnd)
+        var lineStart = start
+        var lineNumber = 2
+        var firstEntry: Substring?
+
+        while lineStart < source.endIndex {
+            let newline = source[lineStart...].firstIndex(where: Self.isLineEnding)
+            let lineEnd = newline ?? source.endIndex
+            let line = source[lineStart..<lineEnd]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if line.first?.isWhitespace == false, trimmed == "---" || trimmed == "..." {
+                // An opening rule followed by prose can also form a Setext heading.
+                guard let firstEntry, firstEntry.range(
+                    of: #"^(?:[\w.-]+|"[^"]+"|'[^']+'):(?:[ \t]|$)"#, options: .regularExpression
+                ) != nil else { return nil }
+                content = source[start..<lineStart]
+                excerpt = source[..<lineEnd]
+                body = source[(newline.map { source.index(after: $0) } ?? lineEnd)...]
+                endLine = lineNumber
+                endColumn = line.utf8.count + 1
+                return
+            }
+            if firstEntry == nil, !trimmed.isEmpty, !trimmed.hasPrefix("#") { firstEntry = line }
+            guard let newline else { break }
+            lineStart = source.index(after: newline)
+            lineNumber += 1
+        }
+        return nil
+    }
+
+    private static func isLineEnding(_ character: Character) -> Bool {
+        character == "\n" || character == "\r\n" || character == "\r"
+    }
 }
 
 private final class DocumentRenderer {
@@ -118,6 +182,7 @@ private final class DocumentRenderer {
     private let references: [String: SourceReference]
     private var insideLink = false
     private(set) var targets: [String: ReviewTarget] = [:]
+    private(set) var sections: [MarkdownDocument.Section] = []
     private(set) var codeReviewItems: [CodeReviewItem] = []
 
     init(source: String, codeReview: Bool, references: [String: SourceReference],
@@ -133,6 +198,17 @@ private final class DocumentRenderer {
         self.codeReview = codeReview
         self.references = references
         self.localImage = localImage
+    }
+
+    func renderFrontMatter(_ metadata: YAMLFrontMatter) -> String {
+        let range = ReviewTarget.SourceRange(start: .init(line: 1, column: 1),
+                                             end: .init(line: metadata.endLine, column: metadata.endColumn))
+        let target = ReviewTarget(kind: "frontMatter", sourceRange: range, sourceExcerpt: String(metadata.excerpt),
+                                  selection: nil, imageAlt: nil)
+        let content = """
+        <span class="language">Metadados YAML</span><code data-text data-syntax="yaml">\(escape(String(metadata.content)))</code>
+        """
+        return anchored(target, tag: "pre", content: content)
     }
 
     func sourceText(_ source: String, format: ReviewInput.Format, language: String?, firstLine: Int) -> String {
@@ -291,11 +367,30 @@ private final class DocumentRenderer {
         guard let target = sourceTarget(node, kind: kind, imageAlt: imageAlt) else {
             return "<\(tag)\(attributes)>\(content)</\(tag)>"
         }
+        return anchored(target, tag: tag, content: content, attributes: attributes, heading: node as? Heading)
+    }
+
+    private func anchored(
+        _ target: ReviewTarget, tag: String, content: String, attributes: String = "", heading: Heading? = nil
+    ) -> String {
         let id = "a\(targets.count)"
         targets[id] = target
+        if let heading {
+            let title = sectionTitle(heading).trimmingCharacters(in: .whitespacesAndNewlines)
+            sections.append(.init(id: id, title: title.isEmpty ? "Título sem texto" : title, level: heading.level))
+        }
         let line = target.sourceRange.start.line
         let button = insideLink ? "" : commentButton(id: id, line: line)
-        return "<\(tag) id=\"\(id)\" class=\"anchor\" data-kind=\"\(kind)\" data-source-line=\"\(line)\"\(attributes)>\(content)\(button)</\(tag)>"
+        return "<\(tag) id=\"\(id)\" class=\"anchor\" data-kind=\"\(target.kind)\" data-source-line=\"\(line)\"\(attributes)>\(content)\(button)</\(tag)>"
+    }
+
+    private func sectionTitle(_ node: Markup) -> String {
+        switch node {
+        case let code as InlineCode: return code.code
+        case is LineBreak: return " "
+        case let inline as InlineMarkup where node.childCount == 0: return inline.plainText
+        default: return node.children.map(sectionTitle).joined()
+        }
     }
 
     private func commentButton(id: String, line: Int) -> String {

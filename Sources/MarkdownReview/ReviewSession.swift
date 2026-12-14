@@ -56,6 +56,7 @@ final class ReviewFile {
     private(set) var sourceLocation: SourceReference?
     var draftText = ""
     @ObservationIgnored var commentSelection: (() -> Void)?
+    @ObservationIgnored var jumpToSection: ((String) -> Void)?
 
     init(document: MarkdownDocument, role: Role = .review) {
         self.document = document

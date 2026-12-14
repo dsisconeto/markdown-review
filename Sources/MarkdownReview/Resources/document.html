@@ -18,6 +18,7 @@
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.75 -apple-system, sans-serif; }
   main { width: min(100%, 780px); margin: 0 auto; padding: 45px 55px 95px; overflow-wrap: anywhere; }
   h1, h2, h3, h4, h5, h6 { line-height: 1.2; letter-spacing: -.023em; margin: 1.45em 0 .42em; }
+  [data-kind="heading"] { scroll-margin-top: 24px; }
   h1 { font: 400 3.05rem/1.06 "New York", Georgia, serif; letter-spacing: -.046em; margin: 0 0 .43em; }
   h2 { font-size: 1.53rem; margin-top: 1.65em; padding-top: .65em; border-top: 1px solid var(--line); }
   h3 { font-size: 1.15rem; }
@@ -26,6 +27,7 @@
   strong { color: var(--ink); }
   ul, ol { padding-left: 1.45em; margin: .42em 0 1.15em; }
   li > p { margin-bottom: .25em; }
+  ol > li + li { margin-top: .6em; }
   li > ul, li > ol { margin-bottom: .3em; }
   li.task { list-style: none; position: relative; }
   li.task input { position: absolute; left: -1.6em; top: .48em; accent-color: var(--accent); }
@@ -36,6 +38,8 @@
   pre { position: relative; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: #f5f2ec; white-space: pre-wrap; overflow-wrap: anywhere; }
   pre > code { background: none; padding: 0; }
   .language { display: block; color: var(--muted); font: 10px/1.5 ui-monospace, monospace; margin-bottom: 7px; user-select: none; }
+  pre[data-kind="frontMatter"] { margin: 0 0 1.6em; padding: 12px 15px; }
+  [data-kind="frontMatter"] > .language { font: 600 12px/1.5 -apple-system, sans-serif; }
   .link { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
   .source-code { margin: 0; padding: 10px 0; overflow-x: auto; white-space: pre; overflow-wrap: normal; tab-size: 4; }
   .source-language { margin: 0 0 8px; font: 600 12px/1.4 ui-monospace, monospace; color: var(--muted); }

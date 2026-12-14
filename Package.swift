@@ -15,5 +15,6 @@ let package = Package(
         .target(name: "ReviewCore", dependencies: [.product(name: "Markdown", package: "swift-markdown")]),
         .executableTarget(name: "MarkdownReview", dependencies: ["ReviewCore"], resources: [.process("Resources")]),
         .executableTarget(name: "ReviewCLI", dependencies: ["ReviewCore"]),
+        .testTarget(name: "ReviewCoreTests", dependencies: ["ReviewCore"]),
     ]
 )

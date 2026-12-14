@@ -121,11 +121,22 @@ struct ReviewView: View {
 
     private func documentLayout(file: ReviewFile) -> some View {
         HStack(spacing: 0) {
-            if !session.tree.isEmpty {
-                FileSidebar(session: session)
-                    .frame(width: 220)
-                    .frame(maxHeight: .infinity)
-                    .background(sidebar)
+            if !session.tree.isEmpty || !file.document.sections.isEmpty {
+                VStack(spacing: 0) {
+                    if !session.tree.isEmpty {
+                        FileSidebar(session: session)
+                            .frame(maxHeight: file.document.sections.isEmpty ? .infinity : 174)
+                    }
+                    if !file.document.sections.isEmpty {
+                        if !session.tree.isEmpty {
+                            Rectangle().fill(line).frame(height: 1)
+                        }
+                        SectionSidebar(file: file).id(file.id)
+                    }
+                }
+                .frame(width: 220)
+                .frame(maxHeight: .infinity)
+                .background(sidebar)
                 Rectangle().fill(line).frame(width: 1)
             }
             DocumentCanvas(
@@ -393,6 +404,47 @@ private struct FindingCard: View {
             Text("Pendente").tag(nil as String?)
             ForEach(options) { option in
                 Text(option.label).tag(Optional(option.id))
+            }
+        }
+    }
+}
+
+private struct SectionSidebar: View {
+    let file: ReviewFile
+
+    var body: some View {
+        let sections = file.document.sections
+        let firstLevel = sections.map(\.level).min() ?? 1
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Sumário")
+                .font(.system(size: 17, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 16)
+                .frame(height: 49)
+            Rectangle().fill(line).frame(height: 1)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 3) {
+                    ForEach(sections) { section in
+                        Button {
+                            file.jumpToSection?(section.id)
+                        } label: {
+                            Text(section.title)
+                                .font(.system(size: 12, weight: section.level == firstLevel ? .semibold : .regular))
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                                .padding(.leading, 8 + CGFloat(section.level - firstLevel) * 12)
+                                .padding(.trailing, 8)
+                                .padding(.vertical, 5)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(section.title)
+                        .accessibilityHint("Vai para esta seção")
+                    }
+                }
+                .padding(10)
             }
         }
     }

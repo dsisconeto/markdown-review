@@ -272,8 +272,9 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
     init(session: ReviewSession, open: @escaping () -> Void) {
         self.session = session
         let formOnly = session.activeFile == nil
+        let hasSidebar = !session.tree.isEmpty || session.activeFile?.document.sections.isEmpty == false
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: formOnly ? 640 : session.tree.isEmpty ? 1120 : 1280,
+            contentRect: NSRect(x: 0, y: 0, width: formOnly ? 640 : hasSidebar ? 1280 : 1120,
                                 height: formOnly ? 520 : 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
         )
@@ -281,7 +282,7 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
         window.title = session.title
         window.titleVisibility = .hidden
         window.minSize = formOnly ? NSSize(width: 480, height: 360)
-            : NSSize(width: session.tree.isEmpty ? 795 : 978, height: 490)
+            : NSSize(width: hasSidebar ? 978 : 795, height: 490)
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = NSHostingView(rootView: ReviewView(
             session: session, open: open,

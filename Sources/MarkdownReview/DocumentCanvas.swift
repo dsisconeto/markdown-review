@@ -59,6 +59,12 @@ struct DocumentCanvas: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.underPageBackgroundColor = NSColor(red: 252 / 255, green: 251 / 255, blue: 248 / 255, alpha: 1)
         webView.allowsLinkPreview = false
+        if !file.document.sections.isEmpty {
+            file.jumpToSection = { [weak webView, weak coordinator = context.coordinator] id in
+                guard let webView else { return }
+                coordinator?.showSection(id, in: webView)
+            }
+        }
         if commentsEnabled {
             file.commentSelection = { [weak webView] in
                 webView?.evaluateJavaScript("window.commentSelection?.()")
@@ -97,6 +103,7 @@ struct DocumentCanvas: NSViewRepresentable {
         private var active: [CanvasTarget] = []
         private var jumpRequest = 0
         private var location: SourceReference?
+        private var pendingSection: String?
         private var ready = false
 
         init(file: ReviewFile, openReference: @escaping (SourceReference) -> Void) {
@@ -118,6 +125,21 @@ struct DocumentCanvas: NSViewRepresentable {
             ready = true
             paint(in: webView, jump: false)
             showLocation(in: webView, jump: location != nil)
+            if let id = pendingSection {
+                pendingSection = nil
+                showSection(id, in: webView)
+            }
+        }
+
+        func showSection(_ id: String, in webView: WKWebView) {
+            guard ready else {
+                pendingSection = id
+                return
+            }
+            webView.callAsyncJavaScript(
+                "document.getElementById(id)?.scrollIntoView({ block: 'start' })",
+                arguments: ["id": id], in: nil, in: .page, completionHandler: nil
+            )
         }
 
         func update(saved: [CanvasTarget], active: [CanvasTarget], jumpRequest: Int,
