@@ -1,8 +1,8 @@
 # Markdown Review
 
-**Seu agente de IA abre o Markdown no Mac. Você comenta no documento e o agente recebe cada pedido junto com o trecho exato.**
+**Seu agente de IA abre código, Markdown e texto para revisão no Mac. Você comenta um trecho ou a revisão inteira e o agente recebe o resultado.**
 
-Quando o agente escreve um plano longo, explicar no chat qual parágrafo precisa mudar dá trabalho. Com o Markdown Review, você marca a passagem enquanto lê, pede uma correção ou aprova a versão que acabou de revisar.
+Revise uma proposta, confira um trecho de código e consulte os arquivos de contexto na mesma janela. A árvore de documentos mantém o acesso ao material e o resultado liga cada comentário pontual ao conteúdo revisado.
 
 [Baixar para Mac](https://sisconeto.tech/markdown-review/) · [Ver a revisão em quatro etapas](https://sisconeto.tech/markdown-review/#revisao-em-imagens) · [Compilar o projeto](#compilar-o-projeto)
 
@@ -22,6 +22,8 @@ Peça a um agente com acesso ao Terminal do Mac que abra a revisão. Por exemplo
 
 O documento fica em modo de leitura. O agente recebe a decisão e pode editar o arquivo conforme suas instruções. Se você abrir o documento manualmente, o app permite salvar o resultado em JSON.
 
+Use **Comentário geral da revisão** para enviar uma observação sobre o conjunto de arquivos. O campo é opcional e o JSON devolve seu conteúdo em `generalComment`.
+
 ## Integração com agentes
 
 No Codex com a [skill markdown-review](Packaging/skills/markdown-review/SKILL.md) instalada e a CLI no `PATH`, peça **“Use markdown-review para eu revisar plano.md.”**
@@ -35,6 +37,77 @@ cli="/Applications/Markdown Review.app/Contents/MacOS/markdown-review"
 ```
 
 Passe todos os arquivos na mesma chamada e mantenha o processo aberto até o fim da revisão. A árvore **Arquivos** permite alternar entre documentos sem perder comentários ou rascunhos. A decisão vale para o conjunto.
+
+### Arquivos de referência
+
+Links como `[ver código](Sources/Review.swift#L12-L18)` e caminhos como `Sources/Review.swift:12` abrem arquivos de texto locais na própria janela. A árvore inclui os arquivos encontrados. O app exibe código com numeração de linhas e destaca o intervalo quando o caminho o indica. Arquivos Markdown também abrem com a formatação original.
+
+O app procura os caminhos a partir da pasta do documento e da raiz do repositório Git. Para relatórios fora do repositório, use `markdown-review --source-root /caminho/do/projeto -- achados.md`. Arquivos abertos como referência ficam disponíveis para consulta durante a revisão.
+
+### Texto sem arquivo
+
+No app, copie o conteúdo e escolha **Revisar texto copiado** ou **Ler texto copiado** no menu **Arquivo**. Pela CLI, envie o texto pela entrada padrão.
+
+```sh
+printf '# Proposta\n\nTexto para revisar.\n' | markdown-review --stdin "Proposta"
+printf '# Contexto\n\nTexto informativo.\n' | markdown-review --read-only --stdin "Contexto"
+```
+
+Para combinar textos e arquivos na mesma janela, envie uma lista pela entrada padrão com `markdown-review --documents-json`.
+
+```json
+[
+  {"title": "Proposta", "text": "Texto para revisar", "mode": "review"},
+  {"title": "Contexto", "text": "Texto informativo", "mode": "reading"},
+  {"path": "docs/referencia.md", "mode": "reading"}
+]
+```
+
+Os comentários de textos em revisão retornam com o título, um identificador `inline:UUID` e o hash do conteúdo. Entradas informativas aparecem na árvore para leitura. Uma sessão só de leitura termina em **Concluir leitura**.
+
+### Revisão de código e texto simples
+
+Passe arquivos como `Sources/Review.swift` e `notes.txt` junto com seus documentos Markdown. A CLI reconhece linguagens conhecidas pela extensão. O código aparece com destaque de sintaxe, numeração e preservação da indentação. Selecione um trecho ou clique em **+** na linha para comentar. **Comentário geral da revisão** vale para o conjunto.
+
+```sh
+printf 'func total() -> Int { 42 }\n' |
+  markdown-review --language swift --first-line 30 --stdin "Cálculo do total"
+```
+
+Use `--format text` para manter o texto literal ou `--format code` para um trecho de código. Também é possível usar **Revisar código copiado…** no menu **Arquivo**. Em `--documents-json`, `format` aceita `markdown`, `text` ou `code`. Use `language` para escolher a gramática e `firstLine` para manter a numeração original de um trecho. Uma sessão com `--code-review` pode combinar um relatório de achados com arquivos de código comentáveis.
+
+### Revisão de achados de código
+
+Abra o relatório com `markdown-review --code-review -- achados.md`. Use um item de lista de nível superior por achado e coloque os detalhes em subitens ou parágrafos indentados.
+
+Cada achado abre com um campo de comentário opcional. Você pode aprovar ou dispensar itens individualmente ou clicar em **Aprovar todos**. Ao concluir, os itens pendentes são aprovados. O resultado (`schemaVersion: 3`) devolve `files[].items` com o trecho do relatório, a decisão por achado (`approved` ou `dismissed`) e o comentário, se preenchido. Use os achados aprovados para preparar os comentários do PR.
+
+### Interface configurada pelo agente
+
+Use `markdown-review --interaction-json` e envie um objeto JSON pela entrada padrão. O agente define os rótulos dos botões, os campos e o material exibido. `documents` é opcional e usa o mesmo formato de `--documents-json`.
+
+```json
+{
+  "documents": [{"title": "Proposta", "text": "Alterar a ordem das etapas."}],
+  "interaction": {
+    "title": "Decisão sobre a proposta",
+    "instructions": "Leia a proposta e escolha o que fazer.",
+    "actions": [
+      {"id": "approve", "label": "Aprovar", "style": "primary"},
+      {"id": "discard", "label": "Descartar", "style": "destructive", "requires": ["reason"]}
+    ],
+    "fields": [{"id": "reason", "label": "Motivo", "type": "multiline"}],
+    "comments": {"inline": true, "general": true}
+  }
+}
+```
+
+- `actions` define os botões. `style` aceita `primary`, `secondary` ou `destructive`. `requires` lista os campos necessários para aquela ação. Um campo `toggle` exigido precisa estar marcado.
+- `fields` admite `text`, `multiline`, `choice` e `toggle`. Um campo `choice` recebe `options` com `id` e `label`. `defaultValue` pode ser um texto, o ID de uma escolha ou um booleano, conforme o tipo.
+- `comments.inline`, `comments.general` e `comments.findings` habilitam comentários no documento, na sessão e por item. Cada opção começa desativada.
+- `findingActions` define opções com `id` e `label` para os itens de listas Markdown em revisão. `defaultFindingAction` pode preencher decisões pendentes. Um botão com `requireAllFindings: true` exige uma escolha explícita em cada item.
+
+O JSON de uma interação concluída usa `schemaVersion: 4`, `mode: "interaction"` e `action` com o ID do botão escolhido. `values` associa cada campo respondido ao seu valor, como `{"reason":"O escopo ainda precisa de ajustes."}`. Escolhas retornam o ID da opção e interruptores retornam booleanos. `files[].comments` contém comentários pontuais e `files[].items` contém respostas por item, incluindo o trecho original. O comentário geral aparece em `generalComment` quando preenchido. O aplicativo devolve a escolha ao agente.
 
 | Código de saída | O que o agente recebe |
 | --- | --- |
@@ -61,4 +134,4 @@ Em um Mac com macOS 14 ou posterior, Swift 6 e as ferramentas de linha de comand
 
 O primeiro comando gera o app com assinatura ad hoc e a CLI em `build/`. O segundo abre o [documento de exemplo](Examples/spec.md) para testar uma revisão completa.
 
-Os diagramas são renderizados localmente com [Mermaid 11.17.2](Sources/MarkdownReview/Resources/Mermaid-LICENSE.txt). Se um diagrama for inválido, o app mostra o código-fonte para revisão.
+Os diagramas são renderizados localmente com [Mermaid 11.17.2](Sources/MarkdownReview/Resources/Mermaid-LICENSE.txt). Se um diagrama for inválido, o app mostra o código-fonte para revisão. O destaque de sintaxe usa [Highlight.js 11.12.0](Sources/MarkdownReview/Resources/Highlight-LICENSE.txt) e roda localmente.

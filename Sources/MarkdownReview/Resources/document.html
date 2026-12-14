@@ -37,6 +37,26 @@
   pre > code { background: none; padding: 0; }
   .language { display: block; color: var(--muted); font: 10px/1.5 ui-monospace, monospace; margin-bottom: 7px; user-select: none; }
   .link { color: var(--accent); text-decoration: underline; text-underline-offset: .18em; }
+  .source-code { margin: 0; padding: 10px 0; overflow-x: auto; white-space: pre; overflow-wrap: normal; tab-size: 4; }
+  .source-language { margin: 0 0 8px; font: 600 12px/1.4 ui-monospace, monospace; color: var(--muted); }
+  .source-code > code { display: block; min-width: max-content; }
+  .source-line { display: inline-block; width: 100%; padding-right: 40px; }
+  .line-number { display: inline-block; min-width: 5ch; text-align: right; margin-right: 2ch; color: var(--muted); user-select: none; font-variant-numeric: tabular-nums; }
+  .source-text [data-text] { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .source-text .source-line { display: grid; grid-template-columns: 5ch minmax(0, 1fr); gap: 1em; min-height: 1.75em; }
+  .source-text .line-number { margin: 0; font-size: .8em; opacity: .8; }
+  .source-line > .anchor-button { right: 8px; top: 0; height: 19px; width: 19px; }
+  .source-line[data-active-block] { outline-offset: -2px; }
+  [data-source-highlight] { background: var(--accent-wash); }
+  main:has(.source-code), main:has(.source-text) { width: 100%; padding: 22px; }
+  .hljs-comment, .hljs-quote { color: #655f55; font-style: italic; }
+  .hljs-keyword, .hljs-selector-tag, .hljs-meta { color: #853783; font-weight: 600; }
+  .hljs-string, .hljs-regexp, .hljs-addition { color: #256643; }
+  .hljs-number, .hljs-literal, .hljs-symbol { color: #a04714; }
+  .hljs-title, .hljs-type, .hljs-built_in { color: #174e93; font-weight: 600; }
+  .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-property { color: #8d3c23; }
+  .hljs-tag, .hljs-name, .hljs-selector-class { color: #005f6c; }
+  .hljs-deletion { color: #9d2727; }
   .table-scroll { overflow: auto; margin: 1.25em 0; border: 1px solid var(--line); border-radius: 8px; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
   td, th { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 12px; min-width: 90px; }
@@ -52,6 +72,7 @@
   .anchor { position: relative; }
   .anchor-button { position: absolute; z-index: 1; top: .18em; right: -32px; width: 23px; height: 23px; padding: 0; display: grid; place-items: center; border: 1px solid #e3d8c9; border-radius: 5px; background: var(--paper); color: var(--accent); font: 17px/1 -apple-system, sans-serif; opacity: 0; cursor: pointer; user-select: none; }
   .anchor-button::before { content: '+'; }
+  main[data-review-mode="read-only"] .anchor-button { display: none; }
   .anchor:hover > .anchor-button, .anchor-button:focus-visible, .anchor[data-marked] > .anchor-button { opacity: 1; }
   .anchor-button:hover, .anchor[data-marked] > .anchor-button { background: var(--accent-wash); border-color: #e6bdad; }
   :is(td, th, [data-kind="image"]) > .anchor-button { right: 4px; top: 4px; }
@@ -70,12 +91,40 @@
 </style>
 </head>
 <body>
-<main id="document"><!--DOCUMENT--></main>
+<main id="document" data-review-mode="__REVIEW_MODE__"><!--DOCUMENT--></main>
 <button type="button" id="selection-action" hidden>Comentar seleção</button>
 <script nonce="__REVIEW_NONCE__">
   const documentBody = document.querySelector('#document');
   const selectionAction = document.querySelector('#selection-action');
   const textBlocks = [...documentBody.querySelectorAll('[data-text]')];
+
+  documentBody.addEventListener('click', event => {
+    const link = event.target.closest('[data-file-reference]');
+    if (!link) return;
+    event.preventDefault();
+    window.webkit.messageHandlers.fileReferences.postMessage(link.dataset.fileReference);
+  });
+
+  window.showSourceLocation = (first, last, jump) => {
+    for (const element of documentBody.querySelectorAll('[data-source-highlight]')) {
+      delete element.dataset.sourceHighlight;
+    }
+    if (first === null) {
+      if (jump) window.scrollTo(0, 0);
+      return;
+    }
+    const lines = [...documentBody.querySelectorAll('[data-source-line]')];
+    const start = lines.find(element => Number(element.dataset.sourceLine) === first)
+      ?? lines.find(element => Number(element.dataset.sourceLine) > first)
+      ?? lines.at(-1);
+    if (!start) return;
+    start.dataset.sourceHighlight = '';
+    for (const element of lines) {
+      const line = Number(element.dataset.sourceLine);
+      if (line > first && line <= last) element.dataset.sourceHighlight = '';
+    }
+    if (jump) start.scrollIntoView({ block: 'center' });
+  };
 
   function textOffset(text, container, offset, fallback) {
     if (!text.contains(container)) return fallback;
@@ -119,20 +168,23 @@
     selectionAction.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
   }
 
-  document.addEventListener('selectionchange', updateSelectionButton);
-  window.addEventListener('scroll', updateSelectionButton, { passive: true });
-  window.addEventListener('resize', updateSelectionButton);
-  selectionAction.addEventListener('mousedown', event => event.preventDefault());
-  selectionAction.addEventListener('click', window.commentSelection);
-  documentBody.addEventListener('click', event => {
-    const button = event.target.closest('[data-target]');
-    if (button) {
-      openComment([{ id: button.dataset.target }]);
-      return;
-    }
-    const visual = event.target.closest('[data-kind="image"], [data-diagram]');
-    if (visual && getSelection().isCollapsed) openComment([{ id: visual.closest('.anchor').id }]);
-  });
+  if (documentBody.dataset.reviewMode === 'document') {
+    document.addEventListener('selectionchange', updateSelectionButton);
+    window.addEventListener('scroll', updateSelectionButton, { passive: true });
+    window.addEventListener('resize', updateSelectionButton);
+    selectionAction.addEventListener('mousedown', event => event.preventDefault());
+    selectionAction.addEventListener('click', window.commentSelection);
+    documentBody.addEventListener('click', event => {
+      if (event.defaultPrevented) return;
+      const button = event.target.closest('[data-target]');
+      if (button) {
+        openComment([{ id: button.dataset.target }]);
+        return;
+      }
+      const visual = event.target.closest('[data-kind="image"], [data-diagram]');
+      if (visual && getSelection().isCollapsed) openComment([{ id: visual.closest('.anchor').id }]);
+    });
+  }
   documentBody.addEventListener('error', event => {
     if (event.target.tagName !== 'IMG') return;
     const placeholder = document.createElement('span');

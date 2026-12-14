@@ -22,12 +22,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func applicationWillFinishLaunching(_ notification: Notification) { installMenu() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if windows.isEmpty { showWelcome() }
         NSApp.activate()
     }
 
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        if windows.isEmpty { showWelcome() }
+        return true
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { showWelcome() }
+        if !hasVisibleWindows && windows.isEmpty { showWelcome() }
         return true
     }
 
@@ -44,13 +48,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard windows.values.allSatisfy({ $0.session.approveClosing() }) else { return .terminateCancel }
         windows.values.forEach { $0.session.notifyCancellation() }
+        sender.setActivationPolicy(.accessory)
         return .terminateNow
     }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     @objc private func chooseFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown"),
-                                     UTType(filenameExtension: "mdown"), .plainText].compactMap { $0 }
+                                     UTType(filenameExtension: "mdown"), .text, .sourceCode].compactMap { $0 }
+        panel.allowsOtherFileTypes = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         panel.prompt = "Abrir"
@@ -71,10 +79,17 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        guard menuItem.action == #selector(finishReview) else { return true }
         let session = (NSApp.keyWindow?.windowController as? ReviewWindow)?.session
-        menuItem.title = session?.decisionTitle ?? "Aprovar"
-        return session?.hasDraft == false
+        if menuItem.action == #selector(commentOnSelection) {
+            guard let session, let file = session.activeFile else { return false }
+            return session.allowsInlineComments(file)
+        }
+        if menuItem.action == #selector(exportReview) {
+            return session?.interaction == nil && session?.readingOnly == false && session?.hasDraft == false
+        }
+        guard menuItem.action == #selector(finishReview) else { return true }
+        menuItem.title = session?.interaction == nil ? session?.decisionTitle ?? "Aprovar" : "Concluir"
+        return session?.interaction == nil && session?.hasDraft == false
     }
 
     @objc private func exportReview() {
@@ -83,38 +98,74 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     @objc private func commentOnSelection() {
-        (NSApp.keyWindow?.windowController as? ReviewWindow)?.session.activeFile.commentSelection?()
+        (NSApp.keyWindow?.windowController as? ReviewWindow)?.session.activeFile?.commentSelection?()
     }
 
-    private func open(_ urls: [URL]) -> Bool {
+    @objc private func reviewCopiedText() { _ = open([], clipboardMode: .review) }
+
+    @objc private func readCopiedText() { _ = open([], clipboardMode: .reading) }
+
+    @objc private func reviewCopiedCode() {
+        let prompt = NSAlert()
+        prompt.messageText = "Revisar código copiado"
+        prompt.informativeText = "Informe a linguagem para destacar a sintaxe ou deixe em branco para detecção automática."
+        let language = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        language.placeholderString = "Ex.: swift, python, typescript"
+        prompt.accessoryView = language
+        prompt.window.initialFirstResponder = language
+        prompt.addButton(withTitle: "Abrir")
+        prompt.addButton(withTitle: "Cancelar")
+        guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        _ = open([], clipboardMode: .review, clipboardLanguage: language.stringValue)
+    }
+
+    private func open(_ urls: [URL], clipboardMode: ReviewInput.Mode? = nil, clipboardLanguage: String? = nil) -> Bool {
         var responseURL: URL?
         do {
-            let documents: [MarkdownDocument]
-            if urls.count == 1, let url = urls.first, url.pathExtension == ReviewRequest.fileExtension {
+            let request: ReviewRequest
+            if let clipboardMode {
+                let text = NSPasteboard.general.string(forType: .string) ?? ""
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw ReviewAppError("Copie um texto antes de abrir a revisão.")
+                }
+                request = try ReviewRequest(
+                    documents: [ReviewInput(text: text, title: clipboardLanguage == nil ? "Texto copiado" : "Código copiado",
+                                            mode: clipboardMode, format: clipboardLanguage == nil ? .markdown : .code,
+                                            language: clipboardLanguage)],
+                    resolveInlineReferences: false
+                )
+            } else if urls.count == 1, let url = urls.first, url.pathExtension == ReviewRequest.fileExtension {
                 let directory = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
                 let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
                 guard url.lastPathComponent == ReviewRequest.filename,
                       directory.deletingLastPathComponent().path == temp.path,
                       directory.lastPathComponent.hasPrefix(ReviewRequest.directoryPrefix),
                       UUID(uuidString: String(directory.lastPathComponent.dropFirst(ReviewRequest.directoryPrefix.count))) != nil else {
-                    throw ReviewAppError("Solicitação de revisão inválida. Abra a spec pela CLI.")
+                    throw ReviewAppError("Solicitação de revisão inválida. Abra a revisão pela CLI.")
                 }
                 responseURL = directory.appendingPathComponent(ReviewRequest.responseFilename)
-                let request = try JSONDecoder().decode(ReviewRequest.self, from: Data(contentsOf: url))
-                documents = try request.snapshots.map(MarkdownDocument.init(snapshot:))
+                request = try JSONDecoder().decode(ReviewRequest.self, from: Data(contentsOf: url))
             } else {
-                documents = try urls.map(MarkdownDocument.init(url:))
+                request = try ReviewRequest(urls: urls)
             }
-            guard !documents.isEmpty, Set(documents.map(\.identity.path)).count == documents.count else {
-                throw ReviewAppError("A revisão precisa conter arquivos distintos.")
+            let codeReview = request.codeReview
+            let documents = try request.snapshots.map { try MarkdownDocument(snapshot: $0, codeReview: codeReview) }
+            let reading = try request.readingFiles.map { try MarkdownDocument(snapshot: $0) }
+            let references = try request.relatedFiles.map { try MarkdownDocument(snapshot: $0) }
+            let paths = (documents + reading + references).map(\.identity.path)
+            guard request.interaction != nil || !documents.isEmpty || !reading.isEmpty,
+                  Set(paths).count == paths.count else {
+                throw ReviewAppError("Abra pelo menos um documento. Cada entrada deve ser distinta.")
             }
-            let session = ReviewSession(documents: documents, responseURL: responseURL)
+            if request.interaction?.findingActions != nil && documents.allSatisfy({ $0.codeReviewItems.isEmpty }) {
+                throw ReviewAppError("Para usar findingActions, inclua uma lista de itens em um Markdown em revisão.")
+            }
+            let session = ReviewSession(documents: documents, reading: reading, references: references,
+                                        responseURL: responseURL, codeReview: codeReview, interaction: request.interaction)
             let controller = ReviewWindow(session: session, open: { [weak self] in self?.chooseFile() })
             let id = ObjectIdentifier(controller)
             controller.didClose = { [weak self] in self?.windows.removeValue(forKey: id) }
             windows[id] = controller
-            welcome?.close()
-            welcome = nil
             if responseURL != nil {
                 NSApp.unhideWithoutActivation()
                 controller.window?.collectionBehavior.insert(.moveToActiveSpace)
@@ -125,6 +176,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             if responseURL != nil {
                 controller.window?.orderFrontRegardless()
             }
+            welcome?.close()
+            welcome = nil
             return true
         } catch {
             if let responseURL {
@@ -144,7 +197,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             return
         }
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 490, height: 325),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 500),
             styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false
         )
         window.title = "Markdown Review"
@@ -166,7 +219,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         attach(app, to: main, title: "Markdown Review")
 
         let file = NSMenu(title: "Arquivo")
-        add(file, "Abrir Markdown…", #selector(chooseFile), "o")
+        add(file, "Abrir arquivos…", #selector(chooseFile), "o")
+        add(file, "Revisar texto copiado", #selector(reviewCopiedText), "")
+        add(file, "Revisar código copiado…", #selector(reviewCopiedCode), "")
+        add(file, "Ler texto copiado", #selector(readCopiedText), "")
+        file.addItem(.separator())
         add(file, "Exportar JSON…", #selector(exportReview), "s")
         add(file, "Aprovar", #selector(finishReview), "\r", modifiers: [.command, .shift])
         file.addItem(.separator())
@@ -214,17 +271,22 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
 
     init(session: ReviewSession, open: @escaping () -> Void) {
         self.session = session
+        let formOnly = session.activeFile == nil
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: session.files.count == 1 ? 1120 : 1280, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: formOnly ? 640 : session.tree.isEmpty ? 1120 : 1280,
+                                height: formOnly ? 520 : 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
         )
         super.init(window: window)
         window.title = session.title
         window.titleVisibility = .hidden
-        window.minSize = NSSize(width: session.files.count == 1 ? 795 : 978, height: 490)
+        window.minSize = formOnly ? NSSize(width: 480, height: 360)
+            : NSSize(width: session.tree.isEmpty ? 795 : 978, height: 490)
         window.appearance = NSAppearance(named: .aqua)
         window.contentView = NSHostingView(rootView: ReviewView(
-            session: session, open: open, finish: { [weak session, weak window] in session?.finish(in: window) }
+            session: session, open: open,
+            finish: { [weak session, weak window] in session?.finish(in: window) },
+            submit: { [weak session, weak window] action in session?.submit(action, in: window) }
         ))
         window.delegate = self
         window.center()

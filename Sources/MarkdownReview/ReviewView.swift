@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import ReviewCore
 
@@ -14,6 +15,9 @@ struct ReviewView: View {
     @Bindable var session: ReviewSession
     let open: () -> Void
     let finish: () -> Void
+    let submit: (ReviewInteraction.Action) -> Void
+    @State private var showFields = true
+    @State private var instructionsHeight: CGFloat = 18
 
     var body: some View {
         let file = session.activeFile
@@ -25,52 +29,372 @@ struct ReviewView: View {
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .tracking(0.5)
                         .foregroundStyle(muted)
-                    Text(file.sourceURL.lastPathComponent)
+                    Text(session.interaction?.title ?? file?.name ?? session.title)
                         .font(.system(size: 14, weight: .semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
-                        .help(file.sourceURL.path)
+                    if session.interaction?.title != nil, let file {
+                        Text(file.name)
+                            .font(.system(size: 11))
+                            .foregroundStyle(muted)
+                            .lineLimit(1)
+                            .help(file.locationLabel)
+                    }
                 }
                 Spacer(minLength: 10)
-                Button("Abrir…", systemImage: "folder", action: open)
-                    .buttonStyle(ReviewButtonStyle())
-                Button(
-                    session.decisionTitle,
-                    systemImage: session.decision == .approved ? "checkmark" : "arrow.uturn.backward",
-                    action: finish
-                )
-                .buttonStyle(ReviewButtonStyle(fill: session.decision == .approved ? approval : accent))
-                .disabled(session.hasDraft)
-                .help(session.hasDraft ? "Salve ou cancele os comentários em edição antes de concluir." : "")
+                if session.interaction == nil {
+                    Button("Abrir…", systemImage: "folder", action: open)
+                        .buttonStyle(ReviewButtonStyle())
+                    Button(
+                        session.decisionTitle,
+                        systemImage: requestsChanges ? "arrow.uturn.backward" : "checkmark",
+                        action: finish
+                    )
+                    .buttonStyle(ReviewButtonStyle(fill: requestsChanges ? accent : approval))
+                    .disabled(session.hasDraft)
+                    .help(session.hasDraft ? "Salve ou cancele os comentários em edição antes de concluir." : "")
+                }
             }
             .padding(.horizontal, 21)
             .frame(height: 61)
             .background(paper)
             Rectangle().fill(line).frame(height: 1)
 
-            HStack(spacing: 0) {
-                if !session.tree.isEmpty {
-                    FileSidebar(session: session)
-                        .frame(width: 220)
-                        .frame(maxHeight: .infinity)
-                        .background(sidebar)
-                    Rectangle().fill(line).frame(width: 1)
+            if let instructions = session.interaction?.instructions, !instructions.isEmpty {
+                ScrollView {
+                    Text(instructions)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.size.height
+                        } action: { height in
+                            instructionsHeight = height
+                        }
                 }
-                DocumentCanvas(
-                    file: file, saved: file.allAnchors,
-                    active: file.activeAnchors, jumpRequest: file.jumpRequest
-                )
-                .id(file.id)
-                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-                Rectangle().fill(line).frame(width: 1)
-                CommentSidebar(file: file)
-                    .id(file.id)
-                    .frame(width: 322)
-                    .frame(maxHeight: .infinity)
-                    .background(sidebar)
+                .font(.system(size: 13))
+                .frame(height: min(max(instructionsHeight, 18), 90))
+                .padding(.horizontal, 21)
+                .padding(.vertical, 12)
+                .background(sidebar)
+                Rectangle().fill(line).frame(height: 1)
+            }
+
+            if let file {
+                documentLayout(file: file)
+            } else {
+                VStack(spacing: 0) {
+                    if let interaction = session.interaction, !interaction.fields.isEmpty {
+                        InteractionFields(fields: interaction.fields, values: $session.values)
+                            .frame(maxWidth: 570)
+                    }
+                    if session.showsGeneralComment {
+                        GeneralCommentField(text: $session.generalComment, label: "Comentário geral")
+                            .frame(maxWidth: 570)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(18)
+                .background(paper)
+            }
+
+            if let interaction = session.interaction {
+                Rectangle().fill(line).frame(height: 1)
+                ViewThatFits(in: .horizontal) {
+                    actionButtons(interaction.actions)
+                        .fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal) {
+                        actionButtons(interaction.actions)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 21)
+                .padding(.vertical, 12)
+                .background(sidebar)
             }
         }
         .foregroundStyle(ink)
+        .onChange(of: file?.draft != nil) { _, editing in
+            if editing { showFields = false }
+        }
+    }
+
+    private func documentLayout(file: ReviewFile) -> some View {
+        HStack(spacing: 0) {
+            if !session.tree.isEmpty {
+                FileSidebar(session: session)
+                    .frame(width: 220)
+                    .frame(maxHeight: .infinity)
+                    .background(sidebar)
+                Rectangle().fill(line).frame(width: 1)
+            }
+            DocumentCanvas(
+                file: file, commentsEnabled: session.allowsInlineComments(file), saved: file.allAnchors,
+                active: file.activeAnchors, jumpRequest: file.jumpRequest, location: file.sourceLocation,
+                openReference: session.open
+            )
+            .id(file.id)
+            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            let fields = session.interaction?.fields ?? []
+            let documentControls = !file.findings.isEmpty || session.allowsInlineComments(file)
+            if !fields.isEmpty || documentControls || session.showsGeneralComment || file.isReadOnly {
+                Rectangle().fill(line).frame(width: 1)
+                VStack(spacing: 0) {
+                    if !fields.isEmpty && documentControls {
+                        Picker("Painel", selection: $showFields) {
+                            Text("Campos").tag(true)
+                            Text(file.findings.isEmpty ? "Comentários" : "Itens").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .padding(12)
+                    }
+                    if !fields.isEmpty && (showFields || !documentControls) {
+                        InteractionFields(fields: fields, values: $session.values)
+                    } else if !file.findings.isEmpty {
+                        FindingsSidebar(file: file, interaction: session.interaction).id(file.id)
+                    } else if session.allowsInlineComments(file) {
+                        CommentSidebar(file: file).id(file.id)
+                    } else if file.isReadOnly {
+                        VStack(alignment: .leading) {
+                            Text(file.role == .reading ? "Conteúdo informativo" : "Arquivo de referência")
+                                .font(.system(size: 17, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 19)
+                        .padding(.top, 17)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Spacer()
+                    }
+                    if session.showsGeneralComment {
+                        Rectangle().fill(line).frame(height: 1)
+                        GeneralCommentField(text: $session.generalComment,
+                                            label: session.interaction == nil ? "Comentário geral da revisão" : "Comentário geral")
+                    }
+                }
+                .frame(width: 322)
+                .frame(maxHeight: .infinity)
+                .background(sidebar)
+            }
+        }
+    }
+
+    private func actionButtons(_ actions: [ReviewInteraction.Action]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(actions) { action in
+                let blocker = session.actionBlocker(action)
+                Button(action.label, role: action.style == .destructive ? .destructive : nil) { submit(action) }
+                    .buttonStyle(ReviewButtonStyle(fill: action.style == .primary ? approval
+                                                   : action.style == .destructive ? accent : nil))
+                    .disabled(blocker != nil)
+                    .help(blocker ?? "")
+                    .accessibilityHint(blocker ?? "")
+            }
+        }
+    }
+
+    private var requestsChanges: Bool { !session.codeReview && session.decision == .changesRequested }
+}
+
+private struct InteractionFields: View {
+    let fields: [ReviewInteraction.Field]
+    @Binding var values: [String: InteractionValue]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                ForEach(fields) { field in
+                    control(field)
+                }
+            }
+            .font(.system(size: 13))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+        }
+    }
+
+    @ViewBuilder private func control(_ field: ReviewInteraction.Field) -> some View {
+        switch field.type {
+        case .toggle:
+            Toggle(field.label, isOn: Binding(
+                get: { values[field.id] == .boolean(true) },
+                set: { values[field.id] = .boolean($0) }
+            ))
+        case .text:
+            VStack(alignment: .leading, spacing: 5) {
+                Text(field.label).fontWeight(.semibold).accessibilityHidden(true)
+                TextField(field.label, text: text(field.id), prompt: Text(""))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel(field.label)
+            }
+        case .multiline:
+            VStack(alignment: .leading, spacing: 6) {
+                Text(field.label).fontWeight(.semibold)
+                TextEditor(text: text(field.id))
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .frame(height: 80)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
+                    .accessibilityLabel(field.label)
+            }
+        case .choice:
+            Picker(field.label, selection: Binding(
+                get: { values[field.id]?.string },
+                set: { values[field.id] = $0.map(InteractionValue.text) }
+            )) {
+                Text("Selecione…").tag(nil as String?)
+                ForEach(field.options ?? []) { option in
+                    Text(option.label).tag(Optional(option.id))
+                }
+            }
+            .pickerStyle(.menu)
+        }
+    }
+
+    private func text(_ id: String) -> Binding<String> {
+        Binding(get: { values[id]?.string ?? "" }, set: { values[id] = .text($0) })
+    }
+}
+
+private struct GeneralCommentField: View {
+    @Binding var text: String
+    var label = "Comentário geral da revisão"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold))
+                .accessibilityHidden(true)
+            TextEditor(text: $text)
+                .font(.system(size: 13))
+                .scrollContentBackground(.hidden)
+                .padding(5)
+                .frame(height: 64)
+                .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
+                .accessibilityLabel("\(label), opcional")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}
+
+private struct FindingsSidebar: View {
+    let file: ReviewFile
+    let interaction: ReviewInteraction?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Achados da revisão")
+                .font(.system(size: 17, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 19)
+                .frame(height: 59)
+            Rectangle().fill(line).frame(height: 1)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    if file.findings.isEmpty {
+                        Text("Nenhum achado neste arquivo.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(muted)
+                    }
+                    ForEach(file.findings) { finding in
+                        FindingCard(finding: finding, interaction: interaction, show: { file.show(finding) })
+                    }
+                }
+                .padding(14)
+            }
+
+            if let pendingMessage {
+                Rectangle().fill(line).frame(height: 1)
+                Text(pendingMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(muted)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+            }
+        }
+    }
+
+    private var pendingMessage: String? {
+        guard let interaction else { return "Ao concluir, os itens pendentes serão aprovados." }
+        guard let option = interaction.findingActions?.first(where: { $0.id == interaction.defaultFindingAction }) else {
+            return nil
+        }
+        return "Ao concluir, itens pendentes recebem “\(option.label)”."
+    }
+}
+
+private struct FindingCard: View {
+    @Bindable var finding: FindingReview
+    let interaction: ReviewInteraction?
+    let show: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Button(action: show) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Linha \(finding.item.target.sourceRange.start.line)")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(accent)
+                    Text(finding.item.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Mostrar o achado no documento")
+
+            if let options = interaction?.findingActions {
+                ViewThatFits(in: .horizontal) {
+                    choices(options).pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+                    choices(options).pickerStyle(.menu)
+                }
+                .labelsHidden()
+            } else {
+                Picker("Decisão", selection: $finding.decision) {
+                    Text("Pendente").tag(nil as CodeReviewResult.Decision?)
+                    Text("Aprovar").tag(Optional.some(CodeReviewResult.Decision.approved))
+                    Text("Dispensar").tag(Optional.some(CodeReviewResult.Decision.dismissed))
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+
+            if interaction.map({ $0.comments?.findings == true }) ?? true {
+                Text("Comentário opcional")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(muted)
+                    .accessibilityHidden(true)
+                TextEditor(text: $finding.comment)
+                    .font(.system(size: 13))
+                    .scrollContentBackground(.hidden)
+                    .padding(5)
+                    .frame(height: 64)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
+                    .accessibilityLabel("Comentário opcional para o achado da linha \(finding.item.target.sourceRange.start.line)")
+            }
+        }
+        .padding(12)
+        .background(paper, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(line).allowsHitTesting(false))
+    }
+
+    private func choices(_ options: [ReviewInteraction.Option]) -> some View {
+        Picker("Decisão", selection: $finding.actionID) {
+            Text("Pendente").tag(nil as String?)
+            ForEach(options) { option in
+                Text(option.label).tag(Optional(option.id))
+            }
+        }
     }
 }
 
@@ -78,16 +402,17 @@ private struct FileSidebar: View {
     let session: ReviewSession
 
     var body: some View {
+        let containsText = session.allFiles.contains { $0.sourceURL == nil }
         VStack(spacing: 0) {
             HStack {
-                Text("Arquivos")
+                Text(containsText ? "Documentos" : "Arquivos")
                     .font(.system(size: 17, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(session.files.count)")
+                Text("\(session.allFiles.count)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(muted)
-                    .accessibilityLabel("\(session.files.count) arquivos")
+                    .accessibilityLabel("\(session.allFiles.count) \(containsText ? "documentos" : "arquivos")")
             }
             .padding(.horizontal, 16)
             .frame(height: 59)
@@ -110,20 +435,32 @@ private struct FileTreeRow: View {
     let session: ReviewSession
     @State private var expanded = true
 
+    private func icon(for file: ReviewFile) -> String {
+        switch file.role {
+        case .review: file.document.format == .code ? "curlybraces" : "doc.text"
+        case .reading: "info.circle"
+        case .reference: "link"
+        }
+    }
+
     var body: some View {
         if let file = node.file {
-            let selected = session.activeFile.id == file.id
+            let selected = session.activeFile?.id == file.id
             Button {
                 session.activeFile = file
             } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "doc.text").accessibilityHidden(true)
+                    Image(systemName: icon(for: file)).accessibilityHidden(true)
                     Text(node.name).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 2)
                     if file.draft != nil {
                         Image(systemName: "pencil").accessibilityLabel("Comentário em edição")
                     }
-                    if !file.entries.isEmpty {
+                    if !file.findings.isEmpty {
+                        Text("\(file.findings.count)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .accessibilityLabel("\(file.findings.count) achados")
+                    } else if !file.entries.isEmpty {
                         Text("\(file.entries.count)")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .accessibilityLabel("\(file.entries.count) comentários")
@@ -138,7 +475,8 @@ private struct FileTreeRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .help(file.sourceURL.path)
+            .help(file.locationLabel)
+            .accessibilityHint(file.role == .reference ? "Arquivo de referência" : file.role == .reading ? "Conteúdo informativo" : "")
         } else {
             DisclosureGroup(isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -146,12 +484,16 @@ private struct FileTreeRow: View {
                         FileTreeRow(node: child, session: session)
                     }
                 }
+                .padding(.leading, 12)
             } label: {
                 Label(node.name, systemImage: "folder")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
+            }
+            .onChange(of: session.activeFile?.id) { _, fileID in
+                if let fileID, node.contains(fileID: fileID) { expanded = true }
             }
         }
     }
@@ -187,7 +529,7 @@ private struct CommentSidebar: View {
                         .frame(width: 53, height: 53)
                         .background(wash, in: RoundedRectangle(cornerRadius: 15))
                         .accessibilityHidden(true)
-                    Text("Nenhum comentário")
+                    Text("Nenhum comentário no texto")
                         .font(.system(size: 14, weight: .semibold))
                     Text("Selecione um trecho ou use o botão + ao lado de um elemento.")
                         .font(.system(size: 12))
@@ -223,7 +565,7 @@ private struct CommentSidebar: View {
             Rectangle().fill(line).frame(height: 1)
             HStack(spacing: 7) {
                 Image(systemName: "lock").font(.system(size: 10))
-                Text("Markdown somente leitura")
+                Text("Conteúdo somente leitura")
                     .font(.system(size: 11, weight: .medium))
                 Spacer()
             }
@@ -348,22 +690,94 @@ private struct TargetPreview: View {
 
 struct WelcomeView: View {
     let open: () -> Void
+    @State private var scope: SetupScope = .project
+    @State private var copied = false
+
+    private enum SetupScope: String, CaseIterable {
+        case project = "Neste projeto"
+        case global = "Globalmente"
+
+        var instruction: String {
+            switch self {
+            case .project:
+                "Configure o Markdown Review apenas para este projeto. Descubra qual arquivo de instruções persistentes seu agente lê no projeto, como AGENTS.md, e atualize esse arquivo."
+            case .global:
+                "Configure o Markdown Review para todos os meus projetos. Descubra qual arquivo de instruções persistentes seu agente lê no escopo do usuário e atualize esse arquivo."
+            }
+        }
+    }
+
+    private var prompt: String {
+        let bundledCLI = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/markdown-review").path
+        let fallback = FileManager.default.isExecutableFile(atPath: bundledCLI)
+            ? bundledCLI : "/Applications/Markdown Review.app/Contents/MacOS/markdown-review"
+        let quotedPath = "'" + fallback.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return """
+        \(scope.instruction)
+
+        Antes de editar, execute `markdown-review --help` no Terminal do Mac e leia a saída para aprender como a CLI funciona. Se o comando não estiver no PATH, execute `\(quotedPath) --help`. Use nas instruções a CLI que você verificou.
+
+        Preserve as regras existentes. Registre como abrir arquivos ou trechos de código, Markdown e texto em uma única sessão, como marcar conteúdo só para leitura e como aguardar minha decisão. Use a ajuda da CLI para interpretar comentários, cancelamentos e as respostas de uma interface personalizada com --interaction-json. Ao terminar, diga qual arquivo de instruções você atualizou.
+        """
+    }
 
     var body: some View {
-        VStack(spacing: 15) {
-            AppMark(size: 57)
-                .padding(.bottom, 4)
-            Text("Markdown Review")
-                .font(.system(size: 33, weight: .regular, design: .serif))
-            Text("Abra uma spec e comente sobre o trecho que precisa de atenção.")
-                .font(.system(size: 13))
-                .foregroundStyle(muted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 265)
-            Button("Abrir Markdown…", systemImage: "folder", action: open)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                AppMark(size: 46)
+                Text("Markdown Review")
+                    .font(.system(size: 28, weight: .regular, design: .serif))
+                Spacer()
+                Button("Abrir arquivos…", systemImage: "folder", action: open)
+                    .buttonStyle(ReviewButtonStyle())
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Configurar um agente de IA")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("Escolha onde a configuração deve valer. Copie o prompt e cole no chat do seu agente.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(muted)
+            }
+
+            Picker("Escopo da configuração", selection: $scope) {
+                ForEach(SetupScope.allCases, id: \.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .onChange(of: scope) { copied = false }
+
+            ScrollView {
+                Text(prompt)
+                    .font(.system(size: 13))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .id(scope)
+            .background(sidebar, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(line).allowsHitTesting(false))
+
+            HStack(spacing: 10) {
+                Spacer()
+                if copied {
+                    Label("Prompt copiado", systemImage: "checkmark")
+                        .font(.system(size: 12))
+                        .foregroundStyle(approval)
+                }
+                Button("Copiar prompt", systemImage: "doc.on.doc") {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    copied = pasteboard.setString(prompt, forType: .string)
+                }
                 .buttonStyle(ReviewButtonStyle(fill: accent))
-                .padding(.top, 5)
+            }
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(paper)
         .foregroundStyle(ink)

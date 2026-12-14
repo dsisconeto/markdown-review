@@ -5,46 +5,81 @@ public struct ReviewSnapshot: Codable {
     let path: String
     let bytes: Data
     let localImages: [String: String]
+    let references: [String: SourceReference]?
+    let plainSource: Bool?
+    let inlineTitle: String?
+    let format: ReviewInput.Format?
+    let language: String?
+    let firstLine: Int?
 
-    public init(url: URL) throws {
-        let input = try MarkdownInput(url: url)
-        let images = ImageLibrary(directory: url.deletingLastPathComponent())
-        path = url.path
-        bytes = input.bytes
+    init(url: URL, bytes: Data?, inlineTitle: String?, format: ReviewInput.Format,
+         language: String?, firstLine: Int?, imageByteLimit: Int,
+         resolve: (String) -> SourceReference?) throws {
+        let input = try MarkdownInput(url: url, bytes: bytes)
+        let images = ImageLibrary(directory: url.deletingLastPathComponent(), byteLimit: imageByteLimit)
+        path = inlineTitle == nil ? url.path : "inline:" + url.deletingPathExtension().lastPathComponent
+        self.inlineTitle = inlineTitle
+        self.bytes = input.bytes
         var embedded: [String: String] = [:]
+        var linked: [String: SourceReference] = [:]
+        func record(_ raw: String) {
+            if linked[raw] == nil, let reference = resolve(raw) { linked[raw] = reference }
+        }
         func collect(_ node: Markup) {
-            if let path = (node as? Image)?.source, let data = images.embed(path) {
-                embedded[path] = data
+            if let image = node as? Image {
+                if let path = image.source, let data = images.embed(path) { embedded[path] = data }
+                return
+            }
+            if let link = node as? Link {
+                if let destination = link.destination { record(destination) }
+                return
+            }
+            if let code = node as? InlineCode { record(code.code) }
+            if let text = node as? Text {
+                for range in ReferenceSyntax.pathRanges(in: text.string) {
+                    record(String(text.string[range]))
+                }
             }
             node.children.forEach(collect)
         }
-        collect(input.document)
+        if format == .markdown {
+            collect(input.document)
+        } else if format == .text {
+            for range in ReferenceSyntax.pathRanges(in: input.source) {
+                record(String(input.source[range]))
+            }
+        }
         localImages = embedded
+        references = linked.isEmpty ? nil : linked
+        plainSource = nil
+        self.format = format == .markdown ? nil : format
+        self.language = language
+        self.firstLine = firstLine
     }
 }
 
 public struct MarkdownDocument {
     public let identity: DocumentIdentity
     public let html: String
+    public let codeReviewItems: [CodeReviewItem]
+    public let references: [String: SourceReference]
+    public let format: ReviewInput.Format
     private let targets: [String: ReviewTarget]
 
-    public init(url: URL) throws {
-        let input = try MarkdownInput(url: url)
-        let images = ImageLibrary(directory: url.deletingLastPathComponent())
-        self.init(input: input, localImage: images.embed)
-    }
-
-    public init(snapshot: ReviewSnapshot) throws {
+    public init(snapshot: ReviewSnapshot, codeReview: Bool = false) throws {
         let url = URL(fileURLWithPath: snapshot.path)
         let input = try MarkdownInput(url: url, bytes: snapshot.bytes)
-        self.init(input: input, localImage: { snapshot.localImages[$0] })
-    }
-
-    private init(input: MarkdownInput, localImage: @escaping (String) -> String?) {
-        identity = DocumentIdentity(url: input.url, bytes: input.bytes)
-        let renderer = DocumentRenderer(source: input.source, localImage: localImage)
-        html = renderer.render(input.document)
+        format = snapshot.format ?? (snapshot.plainSource == true ? .code : .markdown)
+        identity = DocumentIdentity(path: snapshot.path, bytes: input.bytes, title: snapshot.inlineTitle,
+                                    format: snapshot.format, language: snapshot.language, firstLine: snapshot.firstLine)
+        let renderer = DocumentRenderer(source: input.source, codeReview: codeReview,
+                                        references: snapshot.references ?? [:],
+                                        localImage: { snapshot.localImages[$0] })
+        html = format == .markdown ? renderer.render(input.document)
+            : renderer.sourceText(input.source, format: format, language: snapshot.language, firstLine: snapshot.firstLine ?? 1)
         targets = renderer.targets
+        codeReviewItems = renderer.codeReviewItems
+        references = snapshot.references ?? [:]
     }
 
     public func resolve(_ anchors: [CanvasTarget]) -> [ReviewTarget] {
@@ -79,9 +114,14 @@ private final class DocumentRenderer {
     private let bytes: [UInt8]
     private let lineStarts: [Int]
     private let localImage: (String) -> String?
+    private let codeReview: Bool
+    private let references: [String: SourceReference]
+    private var insideLink = false
     private(set) var targets: [String: ReviewTarget] = [:]
+    private(set) var codeReviewItems: [CodeReviewItem] = []
 
-    init(source: String, localImage: @escaping (String) -> String?) {
+    init(source: String, codeReview: Bool, references: [String: SourceReference],
+         localImage: @escaping (String) -> String?) {
         bytes = Array(source.utf8)
         var offsets = [0]
         for index in bytes.indices {
@@ -90,7 +130,36 @@ private final class DocumentRenderer {
             }
         }
         lineStarts = offsets
+        self.codeReview = codeReview
+        self.references = references
         self.localImage = localImage
+    }
+
+    func sourceText(_ source: String, format: ReviewInput.Format, language: String?, firstLine: Int) -> String {
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        let isCode = format == .code
+        let rows = lines.enumerated().map { index, text in
+            let line = firstLine + index
+            let contents = String(text)
+            let id = "a\(targets.count)"
+            let sourceRange = ReviewTarget.SourceRange(start: .init(line: line, column: 1),
+                                                        end: .init(line: line, column: contents.utf8.count + 1))
+            let kind = isCode ? "codeLine" : "textLine"
+            targets[id] = ReviewTarget(kind: kind, sourceRange: sourceRange, sourceExcerpt: contents,
+                                       selection: nil, imageAlt: nil)
+            let gutter = "<span aria-hidden=\"true\" class=\"line-number\">\(line)</span>"
+            let value = isCode ? escape(contents) : renderText(contents)
+            return """
+            <span class="anchor source-line" id="\(id)" data-kind="\(kind)" data-source-line="\(line)">\(gutter)<span data-text>\(value)</span>\(commentButton(id: id, line: line))</span>
+            """
+        }.joined(separator: "\n")
+        if isCode {
+            let syntax = escape(language ?? "")
+            let label = language.map { "<div class=\"source-language\">\(escape($0))</div>" } ?? ""
+            return "\(label)<pre class=\"source-code\"><code data-syntax=\"\(syntax)\" data-numbered>\(rows)</code></pre>"
+        }
+        return "<div class=\"source-text\">\(rows)</div>"
     }
 
     func render(_ node: Markup) -> String {
@@ -107,7 +176,9 @@ private final class DocumentRenderer {
                                 prefix: preview + fallback, textTag: "pre")
             }
             let language = code.language.map { "<span class=\"language\">\(escape($0))</span>" } ?? ""
-            return anchored(code, tag: "pre", kind: "code", text: escape(code.code), prefix: language, textTag: "code")
+            let syntax = code.language.map { " data-syntax=\"\(escape($0))\"" } ?? ""
+            return anchored(code, tag: "pre", kind: "code", text: escape(code.code), prefix: language,
+                            textTag: "code", textAttributes: syntax)
         case let html as HTMLBlock:
             return anchored(html, tag: "pre", kind: "html", text: escape(html.rawHTML), textTag: "code")
         case is ThematicBreak:
@@ -122,7 +193,17 @@ private final class DocumentRenderer {
             let checkbox = item.checkbox.map {
                 "<input type=\"checkbox\" disabled\($0 == .checked ? " checked" : "") aria-label=\"Tarefa\">"
             }
-            return "<li\(checkbox == nil ? "" : " class=\"task\"")>\(checkbox ?? "")\(children(item))</li>"
+            let content = (checkbox ?? "") + children(item)
+            if codeReview, item.parent?.parent is Document,
+               let target = sourceTarget(item, kind: "listItem") {
+                let id = "finding-\(codeReviewItems.count)"
+                let title = (item.child(at: 0) as? Paragraph)?.plainText ?? target.sourceExcerpt
+                codeReviewItems.append(CodeReviewItem(anchor: CanvasTarget(id: id, selection: nil),
+                                                      target: target, title: title))
+                let classes = checkbox == nil ? "anchor" : "anchor task"
+                return "<li id=\"\(id)\" class=\"\(classes)\">\(content)</li>"
+            }
+            return "<li\(checkbox == nil ? "" : " class=\"task\"")>\(content)</li>"
         case is Table:
             return "<div class=\"table-scroll\"><table>\(children(node))</table></div>"
         case is Table.Head:
@@ -132,7 +213,7 @@ private final class DocumentRenderer {
         case is Table.Row:
             return "<tr>\(tableCells(node, tag: "td"))</tr>"
         case let text as Text:
-            return escape(text.string)
+            return renderText(text.string)
         case is Strong:
             return "<strong>\(children(node))</strong>"
         case is Emphasis:
@@ -140,7 +221,8 @@ private final class DocumentRenderer {
         case is Strikethrough:
             return "<del>\(children(node))</del>"
         case let code as InlineCode:
-            return "<code>\(escape(code.code))</code>"
+            let content = "<code>\(escape(code.code))</code>"
+            return referenceLink(code.code, content: content) ?? content
         case is SoftBreak:
             return "\n"
         case is LineBreak:
@@ -148,7 +230,12 @@ private final class DocumentRenderer {
         case let html as InlineHTML:
             return escape(html.rawHTML)
         case let link as Link:
-            return "<span class=\"link\" title=\"\(escape(link.destination ?? ""))\">\(children(link))</span>"
+            insideLink = true
+            let label = children(link)
+            insideLink = false
+            let destination = link.destination ?? ""
+            return referenceLink(destination, content: label)
+                ?? "<span class=\"link\" title=\"\(escape(destination))\">\(label)</span>"
         case let image as Image:
             let alt = image.plainText
             let label = alt.isEmpty ? (image.source ?? "Imagem") : alt
@@ -168,6 +255,24 @@ private final class DocumentRenderer {
         node.children.map(render).joined()
     }
 
+    private func referenceLink(_ raw: String, content: String) -> String? {
+        guard !insideLink, references[raw] != nil else { return nil }
+        return "<a href=\"#\" class=\"link\" data-file-reference=\"\(escape(raw))\" title=\"\(escape(raw))\">\(content)</a>"
+    }
+
+    private func renderText(_ value: String) -> String {
+        guard !insideLink, !references.isEmpty else { return escape(value) }
+        var result = ""
+        var start = value.startIndex
+        for range in ReferenceSyntax.pathRanges(in: value) {
+            let raw = String(value[range])
+            guard let link = referenceLink(raw, content: escape(raw)) else { continue }
+            result += escape(String(value[start..<range.lowerBound])) + link
+            start = range.upperBound
+        }
+        return result + escape(String(value[start...]))
+    }
+
     private func tableCells(_ row: Markup, tag: String) -> String {
         let table = (row as? Table.Head)?.parent as? Table ?? row.parent?.parent as? Table
         let alignments = table?.columnAlignments ?? []
@@ -180,26 +285,37 @@ private final class DocumentRenderer {
 
     private func anchored(
         _ node: Markup, tag: String, kind: String, text: String? = nil, prefix: String = "",
-        textTag: String = "span", imageAlt: String? = nil, attributes: String = ""
+        textTag: String = "span", imageAlt: String? = nil, attributes: String = "", textAttributes: String = ""
     ) -> String {
-        let content = prefix + (text.map { "<\(textTag) data-text>\($0)</\(textTag)>" } ?? "")
-        guard let range = node.range,
-              let lower = byteOffset(range.lowerBound), let upper = byteOffset(range.upperBound),
-              lower <= upper else {
+        let content = prefix + (text.map { "<\(textTag) data-text\(textAttributes)>\($0)</\(textTag)>" } ?? "")
+        guard let target = sourceTarget(node, kind: kind, imageAlt: imageAlt) else {
             return "<\(tag)\(attributes)>\(content)</\(tag)>"
         }
         let id = "a\(targets.count)"
+        targets[id] = target
+        let line = target.sourceRange.start.line
+        let button = insideLink ? "" : commentButton(id: id, line: line)
+        return "<\(tag) id=\"\(id)\" class=\"anchor\" data-kind=\"\(kind)\" data-source-line=\"\(line)\"\(attributes)>\(content)\(button)</\(tag)>"
+    }
+
+    private func commentButton(id: String, line: Int) -> String {
+        """
+        <button type="button" class="anchor-button" aria-label="Comentar elemento na linha \(line)" title="Comentar elemento na linha \(line)" data-target="\(id)"></button>
+        """
+    }
+
+    private func sourceTarget(_ node: Markup, kind: String, imageAlt: String? = nil) -> ReviewTarget? {
+        guard let range = node.range,
+              let lower = byteOffset(range.lowerBound), let upper = byteOffset(range.upperBound),
+              lower <= upper else { return nil }
         let sourceRange = ReviewTarget.SourceRange(
             start: .init(line: range.lowerBound.line, column: range.lowerBound.column),
             end: .init(line: range.upperBound.line, column: range.upperBound.column)
         )
         let excerpt = String(decoding: bytes[lower..<upper], as: UTF8.self)
-        targets[id] = ReviewTarget(
+        return ReviewTarget(
             kind: kind, sourceRange: sourceRange, sourceExcerpt: excerpt, selection: nil, imageAlt: imageAlt
         )
-        return """
-        <\(tag) id="\(id)" class="anchor" data-kind="\(kind)"\(attributes)>\(content)<button type="button" class="anchor-button" aria-label="Comentar elemento na linha \(range.lowerBound.line)" title="Comentar elemento na linha \(range.lowerBound.line)" data-target="\(id)"></button></\(tag)>
-        """
     }
 
     private func byteOffset(_ location: SourceLocation) -> Int? {
@@ -227,15 +343,17 @@ private final class DocumentRenderer {
 
 private final class ImageLibrary {
     private let directory: URL
+    private let byteLimit: Int
     private var imageCache: [URL: String] = [:]
     private var embeddedImageBytes = 0
 
-    init(directory: URL) {
+    init(directory: URL, byteLimit: Int) {
         self.directory = directory.resolvingSymlinksInPath().standardizedFileURL
+        self.byteLimit = byteLimit
     }
 
     func embed(_ source: String) -> String? {
-        guard let relative = URLComponents(string: source), relative.scheme == nil, relative.host == nil,
+        guard byteLimit > 0, let relative = URLComponents(string: source), relative.scheme == nil, relative.host == nil,
               !relative.path.hasPrefix("/"), !relative.path.isEmpty else { return nil }
         let file = directory.appendingPathComponent(relative.path).standardizedFileURL.resolvingSymlinksInPath()
         guard file.pathComponents.starts(with: directory.pathComponents) else { return nil }
@@ -245,7 +363,7 @@ private final class ImageLibrary {
         guard let mime = types[file.pathExtension.lowercased()],
               let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
               values.isRegularFile == true, let size = values.fileSize,
-              size <= 8_000_000, embeddedImageBytes + size <= 24_000_000,
+              size <= 8_000_000, embeddedImageBytes + size <= byteLimit,
               let data = try? Data(contentsOf: file), data.count == size else { return nil }
         embeddedImageBytes += size
         let encoded = "data:\(mime);base64,\(data.base64EncodedString())"
