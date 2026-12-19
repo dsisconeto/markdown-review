@@ -84,8 +84,26 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         controller.session.finish(in: controller.window)
     }
 
+    @objc private func findText() {
+        guard let session = (NSApp.keyWindow?.windowController as? ReviewWindow)?.session,
+              session.activeFile != nil else { return }
+        session.search.open()
+    }
+
+    @objc private func findNext() { moveSearch(1) }
+    @objc private func findPrevious() { moveSearch(-1) }
+
+    private func moveSearch(_ direction: Int) {
+        guard let session = (NSApp.keyWindow?.windowController as? ReviewWindow)?.session else { return }
+        session.search.move(direction, in: session)
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let session = (NSApp.keyWindow?.windowController as? ReviewWindow)?.session
+        if menuItem.action == #selector(findText) { return session?.activeFile != nil }
+        if menuItem.action == #selector(findNext) || menuItem.action == #selector(findPrevious) {
+            return session?.search.results.isEmpty == false
+        }
         if menuItem.action == #selector(commentOnSelection) {
             if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
                 return reader.activeFile?.commentSelection != nil
@@ -291,6 +309,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         ] {
             edit.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
         }
+        edit.addItem(.separator())
+        add(edit, "Buscar…", #selector(findText), "f")
+        add(edit, "Buscar próximo", #selector(findNext), "g")
+        add(edit, "Buscar anterior", #selector(findPrevious), "g", modifiers: [.command, .shift])
         edit.addItem(.separator())
         add(edit, "Comentar seleção", #selector(commentOnSelection), "m", modifiers: [.command, .shift])
         attach(edit, to: main, title: "Editar")

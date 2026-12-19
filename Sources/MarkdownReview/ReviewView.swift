@@ -48,6 +48,13 @@ struct ReviewView: View {
                         .buttonStyle(ReviewButtonStyle())
                         .help("Controla o envio de comentários e a atualização do documento.")
                 }
+                Button(action: session.search.open) {
+                    Image(systemName: "magnifyingglass")
+                }
+                .buttonStyle(ReviewButtonStyle())
+                .accessibilityLabel("Buscar texto")
+                .help("Buscar texto (⌘F)")
+                .disabled(file == nil)
                 if session.interaction == nil {
                     Button("Abrir…", systemImage: "folder", action: open)
                         .buttonStyle(ReviewButtonStyle())
@@ -65,6 +72,11 @@ struct ReviewView: View {
             .frame(height: 61)
             .background(paper)
             Rectangle().fill(line).frame(height: 1)
+
+            if file != nil && session.search.isOpen {
+                searchBar
+                Rectangle().fill(line).frame(height: 1)
+            }
 
             if session.liveDirectory != nil {
                 HStack(spacing: 10) {
@@ -148,6 +160,66 @@ struct ReviewView: View {
         }
     }
 
+    private var searchBar: some View {
+        let search = session.search
+        return HStack(spacing: 8) {
+            SearchField(query: search.query, focusRequest: search.focusRequest,
+                        change: { search.setQuery($0, session: session) },
+                        move: { search.move($0, in: session) }, close: session.closeSearch)
+                .frame(minWidth: 110, idealWidth: 220, maxWidth: 260)
+            if session.allFiles.count > 1 {
+                Picker("Escopo da busca", selection: Binding(
+                    get: { search.scope }, set: { search.setScope($0, session: session) }
+                )) {
+                    Text("Neste arquivo").tag(SessionSearch.Scope.currentFile)
+                    Text("Todos").tag(SessionSearch.Scope.allFiles)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+            }
+            Spacer(minLength: 4)
+            if let label = search.fileLabel(in: session) {
+                Text(label)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(label)
+            }
+            Text(searchStatus(search))
+                .monospacedDigit()
+                .fixedSize()
+            searchButton("chevron.up", label: "Resultado anterior (⇧⌘G)") { search.move(-1, in: session) }
+                .disabled(search.results.isEmpty)
+            searchButton("chevron.down", label: "Próximo resultado (⌘G)") { search.move(1, in: session) }
+                .disabled(search.results.isEmpty)
+            searchButton("xmark", label: "Fechar busca (Esc)", action: session.closeSearch)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(muted)
+        .padding(.horizontal, 21)
+        .padding(.vertical, 6)
+        .background(sidebar)
+    }
+
+    private func searchStatus(_ search: SessionSearch) -> String {
+        if search.query.isEmpty { return "" }
+        if search.indexFailed { return "Não foi possível buscar" }
+        if search.indexRequest != nil { return "Buscando…" }
+        let count = search.results.count
+        if count == 0 { return "Nenhum resultado" }
+        if let selection = search.selection { return "\(selection + 1) de \(count)" }
+        return count == 1 ? "1 resultado" : "\(count) resultados"
+    }
+
+    private func searchButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(label)
+        .help(label)
+    }
+
     private func documentLayout(file: ReviewFile) -> some View {
         HStack(spacing: 0) {
             if !session.tree.isEmpty || !file.document.sections.isEmpty {
@@ -171,7 +243,10 @@ struct ReviewView: View {
             DocumentCanvas(
                 file: file, commentsEnabled: session.allowsInlineComments(file), saved: file.allAnchors,
                 active: file.activeAnchors, jumpRequest: file.jumpRequest, location: file.sourceLocation,
-                openReference: session.open
+                search: session.search.canvas(for: file), searchRequest: session.search.indexRequest,
+                receiveSearchIndex: { blocks, requestID in
+                    session.search.receiveIndex(blocks, requestID: requestID, session: session)
+                }, openReference: session.open
             )
             .id("\(file.id):\(file.documentRevision)")
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
@@ -194,7 +269,8 @@ struct ReviewView: View {
                     } else if !file.findings.isEmpty {
                         FindingsSidebar(file: file, interaction: session.interaction).id(file.id)
                     } else if session.allowsInlineComments(file) {
-                        CommentSidebar(file: file, live: session.liveDirectory != nil && !session.liveFrozen).id(file.id)
+                        CommentSidebar(file: file, live: session.liveDirectory != nil && !session.liveFrozen,
+                                       searchOpen: session.search.isOpen).id(file.id)
                     } else if file.isReadOnly {
                         VStack(alignment: .leading) {
                             Text(file.role == .reading ? "Conteúdo informativo" : "Arquivo de referência")
@@ -596,6 +672,8 @@ private struct FileTreeRow: View {
 private struct CommentSidebar: View {
     @Bindable var file: ReviewFile
     let live: Bool
+    let searchOpen: Bool
+    @FocusState private var composerFocused: Bool
 
     var body: some View {
         let count = file.entries.count + file.sentEntries.count
@@ -643,7 +721,7 @@ private struct CommentSidebar: View {
                             CommentComposer(
                                 draft: draft, text: $file.draftText,
                                 canSave: file.canSaveDraft, saveTitle: live ? "Enviar à IA" : "Salvar",
-                                save: file.commitDraft, cancel: file.cancelDraft
+                                save: file.commitDraft, cancel: file.cancelDraft, focused: $composerFocused
                             )
                         }
                         ForEach(file.entries) { entry in
@@ -682,6 +760,10 @@ private struct CommentSidebar: View {
             .padding(.horizontal, 17)
             .frame(height: 36)
         }
+        .onAppear {
+            if !searchOpen && file.draft != nil { composerFocused = true }
+        }
+        .onChange(of: file.draft?.id) { _, id in composerFocused = id != nil }
     }
 }
 
@@ -692,7 +774,7 @@ private struct CommentComposer: View {
     let saveTitle: String
     let save: () -> Void
     let cancel: () -> Void
-    @FocusState private var focused: Bool
+    let focused: FocusState<Bool>.Binding
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -705,9 +787,9 @@ private struct CommentComposer: View {
                 .padding(5)
                 .frame(height: 100)
                 .background(.white, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? accent.opacity(0.6) : line))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focused.wrappedValue ? accent.opacity(0.6) : line))
                 .accessibilityLabel("Texto do comentário")
-                .focused($focused)
+                .focused(focused)
             HStack(spacing: 6) {
                 Spacer()
                 Button("Cancelar", action: cancel)
@@ -721,7 +803,6 @@ private struct CommentComposer: View {
         .padding(12)
         .background(paper, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(accent.opacity(0.30)))
-        .onAppear { focused = true }
     }
 }
 

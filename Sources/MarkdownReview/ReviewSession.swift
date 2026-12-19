@@ -69,6 +69,7 @@ final class ReviewFile {
     var draftText = ""
     @ObservationIgnored var commentSelection: (() -> Void)?
     @ObservationIgnored var onStartComment: (() -> Void)?
+    @ObservationIgnored var focusDocument: (() -> Void)?
     @ObservationIgnored var jumpToSection: ((String) -> Void)?
 
     init(document: MarkdownDocument, role: Role = .review) {
@@ -186,7 +187,10 @@ final class ReviewSession {
     let responseURL: URL?
     let codeReview: Bool
     let interaction: ReviewInteraction?
-    var activeFile: ReviewFile?
+    var activeFile: ReviewFile? {
+        didSet { search.activeFileChanged(in: self) }
+    }
+    let search = SessionSearch()
     var generalComment = ""
     let liveDirectory: URL?
     private(set) var liveFrozen = false
@@ -223,6 +227,15 @@ final class ReviewSession {
         initialValues = fieldValues
         lastExport = Array(repeating: [], count: files.count)
         lastFindingsExport = files.flatMap(\.findings).map(\.result)
+    }
+
+    var searchOrder: [String] {
+        tree.isEmpty ? allFiles.map(\.id) : tree.flatMap(\.fileIDs)
+    }
+
+    func closeSearch() {
+        search.close()
+        activeFile?.focusDocument?()
     }
 
     func open(_ reference: SourceReference) {
@@ -306,8 +319,9 @@ final class ReviewSession {
                     previous.reload(document)
                     return previous
                 }
-                activeFile = allFiles.first { $0.id == activeID } ?? files.first
                 tree = ReviewTreeNode.build(allFiles)
+                search.documentsChanged(in: self)
+                activeFile = allFiles.first { $0.id == activeID } ?? files.first
                 liveMessage = update.message ?? "Versão recebida."
             }
             if let updateURL { try? manager.removeItem(at: updateURL) }

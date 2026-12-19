@@ -8,6 +8,10 @@ struct ReviewTreeNode: Identifiable {
 
     private typealias LocatedFile = (file: ReviewFile, components: [String])
 
+    var fileIDs: [String] {
+        file == nil ? children.flatMap(\.fileIDs) : [id]
+    }
+
     func contains(fileID: String) -> Bool {
         id == fileID || children.contains { $0.contains(fileID: fileID) }
     }

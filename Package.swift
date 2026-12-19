@@ -16,5 +16,6 @@ let package = Package(
         .executableTarget(name: "MarkdownReview", dependencies: ["ReviewCore"], resources: [.process("Resources")]),
         .executableTarget(name: "ReviewCLI", dependencies: ["ReviewCore"]),
         .testTarget(name: "ReviewCoreTests", dependencies: ["ReviewCore"]),
+        .testTarget(name: "MarkdownReviewTests", dependencies: ["MarkdownReview", "ReviewCore"]),
     ]
 )
