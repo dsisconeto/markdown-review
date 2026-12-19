@@ -45,10 +45,12 @@ final class ReviewFile {
         let targets: [ReviewTarget]
     }
 
-    let document: MarkdownDocument
+    private(set) var document: MarkdownDocument
+    private(set) var documentRevision = 0
     let findings: [FindingReview]
     let role: Role
     private(set) var entries: [Entry] = []
+    private(set) var sentEntries: [Entry] = []
     private(set) var draft: Draft?
     private(set) var selectedID: UUID?
     private(set) var jumpRequest = 0
@@ -138,18 +140,37 @@ final class ReviewFile {
         draft = nil
         draftText = ""
     }
+
+    func markEntriesSent() {
+        sentEntries.append(contentsOf: entries)
+        entries.removeAll()
+        selectedID = nil
+    }
+
+    func reload(_ newDocument: MarkdownDocument) {
+        guard document.identity.sha256 != newDocument.identity.sha256
+                || document.html != newDocument.html || document.references != newDocument.references else { return }
+        document = newDocument
+        documentRevision += 1
+        sourceLocation = nil
+    }
 }
 
 @MainActor @Observable
 final class ReviewSession {
     let files: [ReviewFile]
-    let allFiles: [ReviewFile]
-    let tree: [ReviewTreeNode]
+    private(set) var allFiles: [ReviewFile]
+    private(set) var tree: [ReviewTreeNode]
     let responseURL: URL?
     let codeReview: Bool
     let interaction: ReviewInteraction?
     var activeFile: ReviewFile?
     var generalComment = ""
+    let liveDirectory: URL?
+    private(set) var liveFrozen = false
+    private(set) var liveMessage: String?
+    private(set) var liveError: String?
+    private var liveInFlight: UUID?
     var values: [String: InteractionValue]
     @ObservationIgnored private let initialValues: [String: InteractionValue]
     @ObservationIgnored var closeWindow: (() -> Void)?
@@ -159,14 +180,16 @@ final class ReviewSession {
     @ObservationIgnored private var finished = false
 
     init(documents: [MarkdownDocument], reading: [MarkdownDocument], references: [MarkdownDocument],
-         responseURL: URL?, codeReview: Bool, interaction: ReviewInteraction?) {
+         responseURL: URL?, codeReview: Bool, interaction: ReviewInteraction?, live: Bool = false) {
         let files = documents.map { ReviewFile(document: $0) }
         self.files = files
-        allFiles = files + reading.map { ReviewFile(document: $0, role: .reading) }
+        let allFiles = files + reading.map { ReviewFile(document: $0, role: .reading) }
             + references.map { ReviewFile(document: $0, role: .reference) }
+        self.allFiles = allFiles
         tree = ReviewTreeNode.build(allFiles)
         activeFile = allFiles.first
         self.responseURL = responseURL
+        liveDirectory = live ? responseURL?.deletingLastPathComponent() : nil
         self.codeReview = codeReview
         self.interaction = interaction
         let defaults = (interaction?.fields ?? []).compactMap { field -> (String, InteractionValue)? in
@@ -187,6 +210,90 @@ final class ReviewSession {
     }
 
     var hasDraft: Bool { files.contains { $0.draft != nil } }
+    var finishBlocker: String? {
+        if hasDraft { return "Salve ou cancele os comentários em edição antes de concluir." }
+        if liveInFlight != nil {
+            return liveFrozen ? "Retome a revisão para receber a atualização pendente." : "Aguarde a atualização da IA."
+        }
+        return nil
+    }
+
+    var liveStatus: String {
+        if liveFrozen { return "Revisão congelada" }
+        if liveInFlight != nil { return "Aguardando a IA…" }
+        return "Revisão ao vivo"
+    }
+    var canSendGeneralComment: Bool { !liveFrozen && liveInFlight == nil && generalCommentForExport != nil }
+
+    func toggleLiveFreeze() {
+        liveFrozen.toggle()
+        processLive()
+    }
+
+    func sendGeneralComment() {
+        guard canSendGeneralComment else { return }
+        processLive(includeGeneralComment: true)
+    }
+
+    func processLive(includeGeneralComment: Bool = false) {
+        guard let liveDirectory, !liveFrozen, !finished else { return }
+        let manager = FileManager.default
+        do {
+            var update: LiveReview.Update?
+            var updateURL: URL?
+            var reloaded: [MarkdownDocument] = []
+            var references: [MarkdownDocument] = []
+            if let id = liveInFlight {
+                let url = LiveReview.updateURL(for: id, in: liveDirectory)
+                guard !hasDraft, manager.fileExists(atPath: url.path) else { return }
+                let reply = try JSONDecoder().decode(LiveReview.Update.self, from: Data(contentsOf: url))
+                reloaded = try reply.request.snapshots.map { try MarkdownDocument(snapshot: $0) }
+                references = try reply.request.relatedFiles.map { try MarkdownDocument(snapshot: $0) }
+                guard reloaded.map(\.identity.path) == files.map(\.id) else {
+                    throw ReviewAppError("A atualização precisa conter os mesmos arquivos da revisão.")
+                }
+                update = reply
+                updateURL = url
+            }
+
+            let general = includeGeneralComment ? generalCommentForExport : nil
+            let comments = files.compactMap { file -> LiveReview.Feedback.File? in
+                guard !file.entries.isEmpty || general != nil else { return nil }
+                return .init(source: file.document.identity, comments: file.entries.map(\.comment))
+            }
+            let feedbackURL = LiveReview.feedbackURL(in: liveDirectory)
+            if !comments.isEmpty || general != nil {
+                let feedback = LiveReview.Feedback(files: comments, generalComment: general)
+                try JSONEncoder().encode(feedback).write(to: feedbackURL, options: .atomic)
+                files.forEach { $0.markEntriesSent() }
+                if general != nil { generalComment = "" }
+                liveInFlight = feedback.id
+            } else if update != nil {
+                try manager.removeItem(at: feedbackURL)
+                liveInFlight = nil
+            }
+
+            if let update {
+                for (file, document) in zip(files, reloaded) { file.reload(document) }
+                let activeID = activeFile?.id
+                let previousReferences = Dictionary(uniqueKeysWithValues: allFiles.filter(\.isReadOnly).map { ($0.id, $0) })
+                allFiles = files + references.map { document in
+                    guard let previous = previousReferences[document.identity.path] else {
+                        return ReviewFile(document: document, role: .reference)
+                    }
+                    previous.reload(document)
+                    return previous
+                }
+                activeFile = allFiles.first { $0.id == activeID } ?? files.first
+                tree = ReviewTreeNode.build(allFiles)
+                liveMessage = update.message ?? "Versão recebida."
+            }
+            if let updateURL { try? manager.removeItem(at: updateURL) }
+            liveError = nil
+        } catch {
+            liveError = "Falha na revisão ao vivo. \(error.localizedDescription)"
+        }
+    }
     var readingOnly: Bool { files.isEmpty && interaction == nil }
     var showsGeneralComment: Bool {
         interaction.map { $0.comments?.general == true } ?? !readingOnly
@@ -220,7 +327,8 @@ final class ReviewSession {
     }
 
     func finish(in window: NSWindow?) {
-        guard interaction == nil, !hasDraft else { return }
+        processLive()
+        guard interaction == nil, finishBlocker == nil else { return }
         guard let responseURL else {
             if readingOnly {
                 complete()
@@ -328,7 +436,7 @@ final class ReviewSession {
         let findings = files.flatMap(\.findings).map(\.result)
         let customAnswers = interaction != nil && (values != initialValues
             || files.contains { $0.findings.contains { $0.actionID != nil } })
-        guard customAnswers || files.map(\.entries) != lastExport || files.contains(where: \.canSaveDraft)
+        guard liveInFlight != nil || customAnswers || files.map(\.entries) != lastExport || files.contains(where: \.canSaveDraft)
             || findings != lastFindingsExport || generalCommentForExport != lastGeneralCommentExport else { return true }
         let alert = NSAlert()
         alert.messageText = responseURL == nil ? "Fechar esta revisão?" : "Cancelar a revisão no terminal?"

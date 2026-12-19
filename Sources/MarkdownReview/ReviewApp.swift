@@ -89,7 +89,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
         guard menuItem.action == #selector(finishReview) else { return true }
         menuItem.title = session?.interaction == nil ? session?.decisionTitle ?? "Aprovar" : "Concluir"
-        return session?.interaction == nil && session?.hasDraft == false
+        return session?.interaction == nil && session?.finishBlocker == nil && session != nil
     }
 
     @objc private func exportReview() {
@@ -161,7 +161,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 throw ReviewAppError("Para usar findingActions, inclua uma lista de itens em um Markdown em revisão.")
             }
             let session = ReviewSession(documents: documents, reading: reading, references: references,
-                                        responseURL: responseURL, codeReview: codeReview, interaction: request.interaction)
+                                        responseURL: responseURL, codeReview: codeReview, interaction: request.interaction,
+                                        live: request.live != nil)
             let controller = ReviewWindow(session: session, open: { [weak self] in self?.chooseFile() })
             let id = ObjectIdentifier(controller)
             controller.didClose = { [weak self] in self?.windows.removeValue(forKey: id) }

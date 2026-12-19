@@ -12,9 +12,10 @@ public struct ReviewRequest: Codable {
     public let relatedFiles: [ReviewSnapshot]
     public let readingFiles: [ReviewSnapshot]
     public let interaction: ReviewInteraction?
+    public let live: LiveReview.Configuration?
 
     private enum CodingKeys: String, CodingKey {
-        case snapshot, snapshots, codeReviewSnapshots, relatedFiles, readingFiles, content, interactiveContent
+        case snapshot, snapshots, codeReviewSnapshots, relatedFiles, readingFiles, content, interactiveContent, live
     }
 
     private struct Content: Codable {
@@ -29,16 +30,18 @@ public struct ReviewRequest: Codable {
 
     public init(snapshots: [ReviewSnapshot], codeReview: Bool = false,
                 relatedFiles: [ReviewSnapshot] = [], readingFiles: [ReviewSnapshot] = [],
-                interaction: ReviewInteraction? = nil) {
+                interaction: ReviewInteraction? = nil, live: LiveReview.Configuration? = nil) {
         self.snapshots = snapshots
         self.codeReview = codeReview
         self.relatedFiles = relatedFiles
         self.readingFiles = readingFiles
         self.interaction = interaction
+        self.live = live
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        live = try container.decodeIfPresent(LiveReview.Configuration.self, forKey: .live)
         relatedFiles = try container.decodeIfPresent([ReviewSnapshot].self, forKey: .relatedFiles) ?? []
         readingFiles = try container.decodeIfPresent([ReviewSnapshot].self, forKey: .readingFiles) ?? []
         if let content = try container.decodeIfPresent(InteractiveContent.self, forKey: .interactiveContent) {
@@ -68,6 +71,7 @@ public struct ReviewRequest: Codable {
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(live, forKey: .live)
         if !relatedFiles.isEmpty {
             try container.encode(relatedFiles, forKey: .relatedFiles)
         }

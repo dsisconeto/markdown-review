@@ -1,0 +1,4 @@
+interface:
+  display_name: "Entrega do Markdown Review"
+  short_description: "Implemente e valide tickets MarkReve no macOS"
+  default_prompt: "Use $dev-code para entregar o próximo ticket aprovado do Markdown Review até o merge e pare."

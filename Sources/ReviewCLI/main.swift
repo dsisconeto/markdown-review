@@ -13,13 +13,49 @@ struct ResponseStatus: Decodable {
     let error: String?
 }
 
+struct LiveEvent: Encodable {
+    let event: String
+    let session: String?
+    let feedback: LiveReview.Feedback?
+}
+
+func emitLive(_ event: LiveEvent) throws {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    var data = try encoder.encode(event)
+    data.append(0x0A)
+    try FileHandle.standardOutput.write(contentsOf: data)
+}
+
+func publishUpdate(session: String, id: UUID, message: String?) throws {
+    let directory = URL(fileURLWithPath: session, isDirectory: true).standardizedFileURL
+    let files = FileManager.default
+    let prefix = ReviewRequest.directoryPrefix
+    guard directory.lastPathComponent.hasPrefix(prefix),
+          UUID(uuidString: String(directory.lastPathComponent.dropFirst(prefix.count))) != nil,
+          directory.deletingLastPathComponent().resolvingSymlinksInPath() == files.temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath()
+    else { throw CLIError("Use o caminho de sessão retornado pelo evento ready.") }
+    let request = try JSONDecoder().decode(ReviewRequest.self, from: Data(contentsOf:
+        directory.appendingPathComponent(ReviewRequest.filename)))
+    guard request.live != nil else { throw CLIError("Esta sessão não está no modo ao vivo.") }
+    let feedback = try JSONDecoder().decode(LiveReview.Feedback.self, from: Data(contentsOf:
+        LiveReview.feedbackURL(in: directory)))
+    guard feedback.id == id else { throw CLIError("Este feedback já foi processado.") }
+    let target = LiveReview.updateURL(for: id, in: directory)
+    let temporary = directory.appendingPathComponent(UUID().uuidString + ".tmp")
+    defer { try? files.removeItem(at: temporary) }
+    let update = try LiveReview.Update(reloading: request, message: message)
+    try JSONEncoder().encode(update).write(to: temporary, options: .atomic)
+    try files.linkItem(at: temporary, to: target)
+}
+
 func stderr(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
 
 func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: String?,
             readOnly: Bool, documentsJSON: Bool, interactionJSON: Bool, format: ReviewInput.Format?,
-            language: String?, firstLine: Int?) throws -> Int32 {
+            language: String?, firstLine: Int?, live: Bool) throws -> Int32 {
     let files = FileManager.default
     let environment = ProcessInfo.processInfo.environment
     let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
@@ -30,8 +66,11 @@ func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: 
         ? containingBundle
         : executableDirectory.appendingPathComponent("Markdown Review.app")
     let app = environment["MARKDOWN_REVIEW_APP"].map { URL(fileURLWithPath: $0) } ?? defaultApp
-    guard Bundle(url: app)?.executableURL != nil else {
+    guard let bundle = Bundle(url: app), bundle.executableURL != nil else {
         throw CLIError("App não encontrado em \(app.path). Rode ./build.sh ou defina MARKDOWN_REVIEW_APP.")
+    }
+    if live, bundle.object(forInfoDictionaryKey: "MarkdownReviewLive") as? Bool != true {
+        throw CLIError("Este bundle do Markdown Review precisa ser atualizado para usar --live.")
     }
 
     var seen = Set<String>()
@@ -76,7 +115,7 @@ func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: 
         interaction = nil
     }
     let reviewRequest = try ReviewRequest(documents: documents, codeReview: codeReview, sourceRoot: root,
-                                          interaction: interaction)
+                                          interaction: interaction, live: live ? .init(sourceRoot: root) : nil)
     let directory = files.temporaryDirectory.appendingPathComponent(ReviewRequest.directoryPrefix + UUID().uuidString)
     try files.createDirectory(at: directory, withIntermediateDirectories: false,
                               attributes: [.posixPermissions: 0o700])
@@ -117,7 +156,17 @@ func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: 
                ? "Aguardando a leitura de \(count) documento(s)…"
                : "Aguardando a revisão de \(count) documento(s)…")
     }
+    if live { try emitLive(.init(event: "ready", session: directory.path, feedback: nil)) }
+    let feedbackURL = LiveReview.feedbackURL(in: directory)
+    var lastFeedback: UUID?
     while !files.fileExists(atPath: response.path) {
+        if live, let data = try? Data(contentsOf: feedbackURL) {
+            let feedback = try JSONDecoder().decode(LiveReview.Feedback.self, from: data)
+            if lastFeedback != feedback.id {
+                try emitLive(.init(event: "feedback", session: nil, feedback: feedback))
+                lastFeedback = feedback.id
+            }
+        }
         Thread.sleep(forTimeInterval: 0.2)
     }
 
@@ -125,9 +174,17 @@ func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: 
     let result = try JSONDecoder().decode(ResponseStatus.self, from: data)
     switch result.status {
     case "completed":
-        try FileHandle.standardOutput.write(contentsOf: data)
+        if live {
+            let review = try JSONSerialization.jsonObject(with: data)
+            var line = try JSONSerialization.data(withJSONObject: ["event": "result", "review": review])
+            line.append(0x0A)
+            try FileHandle.standardOutput.write(contentsOf: line)
+        } else {
+            try FileHandle.standardOutput.write(contentsOf: data)
+        }
         return 0
     case "cancelled":
+        if live { try emitLive(.init(event: "cancelled", session: nil, feedback: nil)) }
         stderr("Revisão cancelada.")
         return 2
     default:
@@ -142,6 +199,8 @@ if args == ["--help"] || args == ["-h"] {
          markdown-review [--read-only] [--format FORMATO] [--language LINGUAGEM] --stdin TÍTULO
          markdown-review [--code-review] [--source-root PASTA] --documents-json
          markdown-review [--source-root PASTA] --interaction-json
+         markdown-review --live [--source-root PASTA] -- ARQUIVO.md [OUTRO.md ...]
+         markdown-review --live-update SESSÃO ID [--message MENSAGEM]
          markdown-review --help
 
     Solicita revisão humana de código, texto ou Markdown na sessão gráfica atual do macOS.
@@ -184,6 +243,20 @@ if args == ["--help"] || args == ["-h"] {
     Comentário geral
       O campo opcional vale para a revisão inteira e aparece no JSON na
       propriedade generalComment quando preenchido.
+
+    Revisão ao vivo
+      Abra arquivos Markdown com --live quando autorizado a editá-los.
+      Leia stdout linha a linha. O evento ready entrega session. Cada
+      feedback entrega feedback.id, feedback.files (com source e comments)
+      e, quando houver, feedback.generalComment. Compare source.sha256 antes
+      de usar as âncoras. Se o arquivo mudou, localize o trecho pelo conteúdo.
+      Edite os arquivos revisados e execute --live-update SESSÃO ID para
+      publicar a versão atual. Use --message para explicar o resultado,
+      inclusive quando o comentário não tiver gerado uma alteração.
+      Continue lendo a mesma execução até result (com o JSON em review)
+      ou cancelled. A aprovação só vale para as versões que o app exibiu.
+      Congelar segura novos envios e a exibição de versões. Se o revisor
+      concluir com feedback congelado, ele chega no resultado final.
 
     Texto sem arquivo
       Passe texto UTF-8 na entrada padrão com --stdin TÍTULO. Use --read-only
@@ -243,6 +316,18 @@ func usage() -> Never {
     exit(64)
 }
 
+if args.first == "--live-update" {
+    guard args.count == 3 || (args.count == 5 && args[3] == "--message"),
+          let id = UUID(uuidString: args[2]) else { usage() }
+    do {
+        try publishUpdate(session: args[1], id: id, message: args.count == 5 ? args[4] : nil)
+        exit(0)
+    } catch {
+        stderr("markdown-review: \(error.localizedDescription)")
+        exit(1)
+    }
+}
+
 var codeReview = false
 var sourceRoot: String?
 var stdinTitle: String?
@@ -252,6 +337,7 @@ var interactionJSON = false
 var format: ReviewInput.Format?
 var language: String?
 var firstLine: Int?
+var live = false
 var operands = args[...]
 while let option = operands.first, option.hasPrefix("--"), option != "--" {
     operands = operands.dropFirst()
@@ -268,6 +354,8 @@ while let option = operands.first, option.hasPrefix("--"), option != "--" {
         operands = operands.dropFirst()
     case "--read-only" where !readOnly:
         readOnly = true
+    case "--live" where !live:
+        live = true
     case "--documents-json" where !documentsJSON:
         documentsJSON = true
     case "--interaction-json" where !interactionJSON:
@@ -296,12 +384,16 @@ guard !paths.isEmpty || stdinTitle != nil || documentsJSON || interactionJSON,
       !interactionJSON || (!documentsJSON && !codeReview),
       language == nil || format == nil || format == .code,
       firstLine == nil || (stdinTitle != nil && (format == .code || format == .text || language != nil)),
-      !readOnly || !codeReview else { usage() }
+      !readOnly || !codeReview,
+      !live || (!codeReview && !readOnly && !documentsJSON && !interactionJSON && stdinTitle == nil
+                && language == nil && (format == nil || format == .markdown)
+                && paths.allSatisfy { ["md", "mdown", "markdown"].contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) })
+else { usage() }
 
 do {
     exit(try review(paths: paths, codeReview: codeReview, sourceRoot: sourceRoot, stdinTitle: stdinTitle,
                     readOnly: readOnly, documentsJSON: documentsJSON, interactionJSON: interactionJSON, format: format,
-                    language: language, firstLine: firstLine))
+                    language: language, firstLine: firstLine, live: live))
 } catch {
     stderr("markdown-review: \(error.localizedDescription)")
     exit(1)
