@@ -5,7 +5,34 @@ import ReviewCore
 import SwiftUI
 
 @MainActor @Observable
+final class FindingReview: Identifiable {
+    let id: String
+    let item: CodeReviewItem
+    var actionID: String?
+    var decision: CodeReviewResult.Decision? {
+        get { actionID.flatMap(CodeReviewResult.Decision.init(rawValue:)) }
+        set { actionID = newValue?.rawValue }
+    }
+    var comment = ""
+
+    init(item: CodeReviewItem) {
+        self.item = item
+        id = item.anchor.id
+    }
+
+    var commentForExport: String? {
+        let body = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? nil : body
+    }
+
+    var result: CodeReviewResult.Item {
+        .init(target: item.target, decision: decision ?? .approved, comment: commentForExport)
+    }
+}
+
+@MainActor @Observable
 final class ReviewFile {
+    enum Role { case review, reading, reference }
     struct Entry: Identifiable, Equatable {
         let comment: ReviewComment
         let anchors: [CanvasTarget]
@@ -19,34 +46,61 @@ final class ReviewFile {
     }
 
     let document: MarkdownDocument
+    let findings: [FindingReview]
+    let role: Role
     private(set) var entries: [Entry] = []
     private(set) var draft: Draft?
     private(set) var selectedID: UUID?
     private(set) var jumpRequest = 0
+    private(set) var activeFinding: CanvasTarget?
+    private(set) var sourceLocation: SourceReference?
     var draftText = ""
     @ObservationIgnored var commentSelection: (() -> Void)?
+    @ObservationIgnored var jumpToSection: ((String) -> Void)?
 
-    init(document: MarkdownDocument) {
+    init(document: MarkdownDocument, role: Role = .review) {
         self.document = document
+        self.role = role
+        findings = role == .review ? document.codeReviewItems.map(FindingReview.init(item:)) : []
     }
 
     var id: String { document.identity.path }
-    var sourceURL: URL { URL(fileURLWithPath: id) }
+    var isReadOnly: Bool { role != .review }
+    var canCommentInDocument: Bool { !isReadOnly && findings.isEmpty }
+    var sourceURL: URL? { document.identity.title == nil ? URL(fileURLWithPath: id) : nil }
+    var name: String { document.identity.title ?? sourceURL?.lastPathComponent ?? id }
+    var locationLabel: String { sourceURL?.path ?? name }
     var allAnchors: [CanvasTarget] { entries.flatMap(\.anchors) }
     var activeAnchors: [CanvasTarget] {
-        draft?.anchors ?? entries.first { $0.id == selectedID }?.anchors ?? []
+        if let activeFinding { return [activeFinding] }
+        if sourceLocation != nil { return [] }
+        return draft?.anchors ?? entries.first { $0.id == selectedID }?.anchors ?? []
     }
     var canSaveDraft: Bool { !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    func show(_ finding: FindingReview) {
+        sourceLocation = nil
+        activeFinding = finding.item.anchor
+        jumpRequest += 1
+    }
+
+    func show(_ source: SourceReference) {
+        activeFinding = nil
+        sourceLocation = source
+        jumpRequest += 1
+    }
 
     func startComment(_ anchors: [CanvasTarget]) {
         let targets = document.resolve(anchors)
         guard !targets.isEmpty, draft == nil else { return }
+        sourceLocation = nil
         draftText = ""
         draft = Draft(existing: nil, anchors: anchors, targets: targets)
     }
 
     func select(_ entry: Entry) {
         guard draft == nil else { return }
+        sourceLocation = nil
         selectedID = entry.id
         jumpRequest += 1
     }
@@ -89,60 +143,123 @@ final class ReviewFile {
 @MainActor @Observable
 final class ReviewSession {
     let files: [ReviewFile]
+    let allFiles: [ReviewFile]
     let tree: [ReviewTreeNode]
     let responseURL: URL?
-    var activeFile: ReviewFile
+    let codeReview: Bool
+    let interaction: ReviewInteraction?
+    var activeFile: ReviewFile?
+    var generalComment = ""
+    var values: [String: InteractionValue]
+    @ObservationIgnored private let initialValues: [String: InteractionValue]
     @ObservationIgnored var closeWindow: (() -> Void)?
     @ObservationIgnored private var lastExport: [[ReviewFile.Entry]]
+    @ObservationIgnored private var lastFindingsExport: [CodeReviewResult.Item] = []
+    @ObservationIgnored private var lastGeneralCommentExport: String?
     @ObservationIgnored private var finished = false
 
-    init(documents: [MarkdownDocument], responseURL: URL?) {
-        let files = documents.map(ReviewFile.init(document:))
+    init(documents: [MarkdownDocument], reading: [MarkdownDocument], references: [MarkdownDocument],
+         responseURL: URL?, codeReview: Bool, interaction: ReviewInteraction?) {
+        let files = documents.map { ReviewFile(document: $0) }
         self.files = files
-        tree = ReviewTreeNode.build(files)
-        activeFile = files[0]
+        allFiles = files + reading.map { ReviewFile(document: $0, role: .reading) }
+            + references.map { ReviewFile(document: $0, role: .reference) }
+        tree = ReviewTreeNode.build(allFiles)
+        activeFile = allFiles.first
         self.responseURL = responseURL
+        self.codeReview = codeReview
+        self.interaction = interaction
+        let defaults = (interaction?.fields ?? []).compactMap { field -> (String, InteractionValue)? in
+            guard let value = field.defaultValue ?? (field.type == .toggle ? .boolean(false) : nil) else { return nil }
+            return (field.id, value)
+        }
+        let fieldValues = Dictionary(uniqueKeysWithValues: defaults)
+        values = fieldValues
+        initialValues = fieldValues
         lastExport = Array(repeating: [], count: files.count)
+        lastFindingsExport = files.flatMap(\.findings).map(\.result)
+    }
+
+    func open(_ reference: SourceReference) {
+        guard let file = allFiles.first(where: { $0.id == reference.path }) else { return }
+        file.show(reference)
+        activeFile = file
     }
 
     var hasDraft: Bool { files.contains { $0.draft != nil } }
-    var decision: ReviewResult.Decision { .init(hasComments: files.contains { !$0.entries.isEmpty }) }
-    var decisionTitle: String { decision == .approved ? "Aprovar" : "Pedir correção" }
-    var title: String { files.count == 1 ? files[0].sourceURL.lastPathComponent : "Revisão de \(files.count) arquivos" }
+    var readingOnly: Bool { files.isEmpty && interaction == nil }
+    var showsGeneralComment: Bool {
+        interaction.map { $0.comments?.general == true } ?? !readingOnly
+    }
+
+    func allowsInlineComments(_ file: ReviewFile) -> Bool {
+        file.canCommentInDocument && (interaction.map { $0.comments?.inline == true } ?? true)
+    }
+    private var generalCommentForExport: String? {
+        let body = generalComment.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? nil : body
+    }
+
+    var decision: ReviewResult.Decision {
+        .init(hasComments: generalCommentForExport != nil || files.contains { !$0.entries.isEmpty })
+    }
+    var decisionTitle: String {
+        if readingOnly { return "Concluir leitura" }
+        if codeReview {
+            if files.contains(where: { !$0.entries.isEmpty || $0.findings.contains { $0.decision == .dismissed } }) {
+                return "Concluir revisão"
+            }
+            return files.contains { !$0.findings.isEmpty } ? "Aprovar todos" : "Aprovar"
+        }
+        return decision == .approved ? "Aprovar" : "Pedir correção"
+    }
+    var title: String {
+        if let interaction { return interaction.title ?? "Responder" }
+        if readingOnly { return "Leitura de documentos" }
+        return files.count == 1 ? files[0].name : "Revisão de \(files.count) documentos"
+    }
 
     func finish(in window: NSWindow?) {
-        guard !hasDraft else { return }
+        guard interaction == nil, !hasDraft else { return }
         guard let responseURL else {
-            export(in: window)
+            if readingOnly {
+                complete()
+                return
+            }
+            export(in: window) {
+                DispatchQueue.main.async { self.complete() }
+            }
             return
         }
         do {
             try write(.completed, to: responseURL)
-            finished = true
-            closeWindow?()
+            complete()
         } catch {
             present(error, in: window)
         }
     }
 
-    func export(in window: NSWindow?) {
-        guard !hasDraft else { return }
+    func export(in window: NSWindow?, onSuccess: (() -> Void)? = nil) {
+        guard interaction == nil, !readingOnly, !hasDraft else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         let first = files[0].sourceURL
-        let name = files.count == 1 ? first.deletingPathExtension().lastPathComponent : "revisao"
+        let name = files.count == 1 ? first?.deletingPathExtension().lastPathComponent ?? "texto" : "revisao"
         panel.nameFieldStringValue = name + ".review.json"
-        panel.directoryURL = first.deletingLastPathComponent()
+        panel.directoryURL = first?.deletingLastPathComponent()
         let save: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-            guard !self.files.contains(where: { $0.sourceURL.resolvingSymlinksInPath().standardizedFileURL == resolved }) else {
-                self.present(ReviewAppError("Escolha um caminho diferente do Markdown original."), in: window)
+            guard !self.allFiles.contains(where: { $0.sourceURL?.resolvingSymlinksInPath().standardizedFileURL == resolved }) else {
+                self.present(ReviewAppError("Escolha um caminho diferente dos arquivos abertos."), in: window)
                 return
             }
             do {
                 try self.write(.completed, to: url)
                 self.lastExport = self.files.map(\.entries)
+                self.lastFindingsExport = self.files.flatMap(\.findings).map(\.result)
+                self.lastGeneralCommentExport = self.generalCommentForExport
+                onSuccess?()
             } catch {
                 self.present(error, in: window)
             }
@@ -154,12 +271,72 @@ final class ReviewSession {
         }
     }
 
+    func actionBlocker(_ action: ReviewInteraction.Action) -> String? {
+        if hasDraft { return "Salve ou cancele os comentários em edição." }
+        for id in action.requires ?? [] {
+            let value = values[id]
+            let hasAnswer = value == .boolean(true)
+                || value?.string.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == true
+            if !hasAnswer {
+                let label = interaction?.fields.first(where: { $0.id == id })?.label ?? id
+                return "Preencha “\(label)” para continuar."
+            }
+        }
+        if action.requireAllFindings == true && files.contains(where: { $0.findings.contains { $0.actionID == nil } }) {
+            return "Escolha uma resposta para cada item."
+        }
+        return nil
+    }
+
+    func submit(_ action: ReviewInteraction.Action, in window: NSWindow?) {
+        guard let interaction, let responseURL,
+              let configuredAction = interaction.actions.first(where: { $0.id == action.id }),
+              actionBlocker(configuredAction) == nil else { return }
+        let resultFiles = files.map { file in
+            let items: [InteractionResult.Finding]? = file.findings.isEmpty ? nil : file.findings.map { finding in
+                InteractionResult.Finding(target: finding.item.target,
+                                          action: finding.actionID ?? interaction.defaultFindingAction,
+                                          comment: interaction.comments?.findings == true ? finding.commentForExport : nil)
+            }
+            return InteractionResult.File(source: file.document.identity,
+                                          comments: allowsInlineComments(file) ? file.entries.map(\.comment) : nil,
+                                          items: items)
+        }
+        let validated = interaction.fields.reduce(into: [String: InteractionValue]()) { result, field in
+            if let value = values[field.id], field.accepts(value),
+               value.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != true {
+                result[field.id] = value
+            }
+        }
+        let result = InteractionResult(status: .completed, action: configuredAction.id, values: validated,
+                                       files: resultFiles, generalComment: showsGeneralComment ? generalCommentForExport : nil)
+        do {
+            try result.json().write(to: responseURL, options: .atomic)
+            complete()
+        } catch {
+            present(error, in: window)
+        }
+    }
+
+    private func complete() {
+        finished = true
+        closeWindow?()
+    }
+
     func approveClosing() -> Bool {
         if finished { return true }
-        guard files.map(\.entries) != lastExport || files.contains(where: \.canSaveDraft) else { return true }
+        let findings = files.flatMap(\.findings).map(\.result)
+        let customAnswers = interaction != nil && (values != initialValues
+            || files.contains { $0.findings.contains { $0.actionID != nil } })
+        guard customAnswers || files.map(\.entries) != lastExport || files.contains(where: \.canSaveDraft)
+            || findings != lastFindingsExport || generalCommentForExport != lastGeneralCommentExport else { return true }
         let alert = NSAlert()
         alert.messageText = responseURL == nil ? "Fechar esta revisão?" : "Cancelar a revisão no terminal?"
-        alert.informativeText = "Os comentários pendentes serão descartados."
+        alert.informativeText = interaction != nil
+            ? "As respostas preenchidas serão descartadas."
+            : codeReview
+            ? "As decisões e os comentários pendentes serão descartados."
+            : "Os comentários pendentes serão descartados."
         alert.addButton(withTitle: "Continuar revisando")
         alert.addButton(withTitle: "Descartar e fechar").hasDestructiveAction = true
         return alert.runModal() == .alertSecondButtonReturn
@@ -167,17 +344,30 @@ final class ReviewSession {
 
     func notifyCancellation() {
         guard !finished, let responseURL else { return }
-        try? write(.cancelled, to: responseURL)
+        if interaction != nil {
+            try? InteractionResult(status: .cancelled).json().write(to: responseURL, options: .atomic)
+        } else {
+            try? write(.cancelled, to: responseURL)
+        }
         finished = true
     }
 
     private func write(_ status: ReviewResult.Status, to url: URL) throws {
+        if codeReview {
+            let result = CodeReviewResult(status: status, files: files.map { file in
+                CodeReviewResult.File(source: file.document.identity,
+                                      items: status == .completed ? file.findings.map(\.result) : [],
+                                      comments: status == .completed ? file.entries.map(\.comment) : [])
+            }, generalComment: generalCommentForExport)
+            try result.json().write(to: url, options: .atomic)
+            return
+        }
         let result = ReviewResult(status: status, files: files.map { file in
             ReviewResult.File(
                 source: file.document.identity,
                 comments: status == .completed ? file.entries.map(\.comment) : []
             )
-        })
+        }, generalComment: generalCommentForExport)
         try result.json().write(to: url, options: .atomic)
     }
 

@@ -8,14 +8,24 @@ struct ReviewTreeNode: Identifiable {
 
     private typealias LocatedFile = (file: ReviewFile, components: [String])
 
+    func contains(fileID: String) -> Bool {
+        id == fileID || children.contains { $0.contains(fileID: fileID) }
+    }
+
     @MainActor static func build(_ files: [ReviewFile]) -> [ReviewTreeNode] {
         guard files.count > 1 else { return [] }
-        let paths: [LocatedFile] = files.map { ($0, $0.sourceURL.pathComponents) }
+        let paths: [LocatedFile] = files.compactMap { file in
+            file.sourceURL.map { (file, $0.pathComponents) }
+        }
+        let inline = files.filter { $0.sourceURL == nil }.map {
+            ReviewTreeNode(id: $0.id, name: $0.name, file: $0, children: [])
+        }
+        guard !paths.isEmpty else { return inline }
         let first = paths[0].components
         let common = first.indices.dropLast().prefix { index in
             paths.allSatisfy { index < $0.components.count - 1 && $0.components[index] == first[index] }
         }.count
-        return buildLevel(paths, depth: common)
+        return inline + buildLevel(paths, depth: common)
     }
 
     @MainActor private static func buildLevel(_ paths: [LocatedFile], depth: Int) -> [ReviewTreeNode] {
