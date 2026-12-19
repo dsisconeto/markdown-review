@@ -531,7 +531,7 @@ private struct FileTreeRow: View {
 
     private func icon(for file: ReviewFile) -> String {
         switch file.role {
-        case .review: file.document.format == .code ? "curlybraces" : "doc.text"
+        case .review, .local: file.document.format == .code ? "curlybraces" : "doc.text"
         case .reading: "info.circle"
         case .reference: "link"
         }
@@ -838,7 +838,7 @@ struct WelcomeView: View {
                 Text("Markdown Review")
                     .font(.system(size: 28, weight: .regular, design: .serif))
                 Spacer()
-                Button("Abrir arquivos…", systemImage: "folder", action: open)
+                Button("Abrir…", systemImage: "folder", action: open)
                     .buttonStyle(ReviewButtonStyle())
             }
 

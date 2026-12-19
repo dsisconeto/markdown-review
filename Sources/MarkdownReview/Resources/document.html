@@ -106,8 +106,13 @@
     const link = event.target.closest('[data-file-reference]');
     if (!link) return;
     event.preventDefault();
-    window.webkit.messageHandlers.fileReferences.postMessage(link.dataset.fileReference);
+    const reader = window.webkit.messageHandlers.readerLinks;
+    if (reader) reader.postMessage({ link: link.dataset.fileReference, scroll: window.scrollY });
+    else window.webkit.messageHandlers.fileReferences.postMessage(link.dataset.fileReference);
   });
+
+  const readerScroll = window.webkit.messageHandlers.readerScroll;
+  if (readerScroll) window.addEventListener('scroll', () => readerScroll.postMessage(window.scrollY), { passive: true });
 
   window.showSourceLocation = (first, last, jump) => {
     for (const element of documentBody.querySelectorAll('[data-source-highlight]')) {

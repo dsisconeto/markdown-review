@@ -32,7 +32,7 @@ final class FindingReview: Identifiable {
 
 @MainActor @Observable
 final class ReviewFile {
-    enum Role { case review, reading, reference }
+    enum Role { case review, reading, reference, local }
     struct Entry: Identifiable, Equatable {
         let comment: ReviewComment
         let anchors: [CanvasTarget]
@@ -40,9 +40,19 @@ final class ReviewFile {
     }
 
     struct Draft {
+        let id: UUID
+        let createdAt: Date
         let existing: Entry?
         let anchors: [CanvasTarget]
         let targets: [ReviewTarget]
+
+        init(existing: Entry?, anchors: [CanvasTarget], targets: [ReviewTarget]) {
+            id = existing?.id ?? UUID()
+            createdAt = existing?.comment.createdAt ?? Date()
+            self.existing = existing
+            self.anchors = anchors
+            self.targets = targets
+        }
     }
 
     private(set) var document: MarkdownDocument
@@ -58,6 +68,7 @@ final class ReviewFile {
     private(set) var sourceLocation: SourceReference?
     var draftText = ""
     @ObservationIgnored var commentSelection: (() -> Void)?
+    @ObservationIgnored var onStartComment: (() -> Void)?
     @ObservationIgnored var jumpToSection: ((String) -> Void)?
 
     init(document: MarkdownDocument, role: Role = .review) {
@@ -68,7 +79,7 @@ final class ReviewFile {
 
     var id: String { document.identity.path }
     var isReadOnly: Bool { role != .review }
-    var canCommentInDocument: Bool { !isReadOnly && findings.isEmpty }
+    var canCommentInDocument: Bool { role == .local || (!isReadOnly && findings.isEmpty) }
     var sourceURL: URL? { document.identity.title == nil ? URL(fileURLWithPath: id) : nil }
     var name: String { document.identity.title ?? sourceURL?.lastPathComponent ?? id }
     var locationLabel: String { sourceURL?.path ?? name }
@@ -98,6 +109,7 @@ final class ReviewFile {
         sourceLocation = nil
         draftText = ""
         draft = Draft(existing: nil, anchors: anchors, targets: targets)
+        onStartComment?()
     }
 
     func select(_ entry: Entry) {
@@ -120,13 +132,19 @@ final class ReviewFile {
         if selectedID == entry.id { selectedID = nil }
     }
 
-    func commitDraft() {
-        guard let draft, canSaveDraft else { return }
+    func draftEntry() -> Entry? {
+        guard let draft, canSaveDraft else { return nil }
         let body = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let comment = draft.existing.map {
-            ReviewComment(body: body, targets: draft.targets, id: $0.id, createdAt: $0.comment.createdAt)
-        } ?? ReviewComment(body: body, targets: draft.targets)
-        let entry = Entry(comment: comment, anchors: draft.anchors)
+        let comment = ReviewComment(body: body, targets: draft.targets, id: draft.id, createdAt: draft.createdAt)
+        return Entry(comment: comment, anchors: draft.anchors)
+    }
+
+    func replaceLocalEntries(_ entries: [Entry]) {
+        self.entries = entries
+    }
+
+    func commitDraft() {
+        guard let entry = draftEntry() else { return }
         if let index = entries.firstIndex(where: { $0.id == entry.id }) {
             entries[index] = entry
         } else {
@@ -358,6 +376,11 @@ final class ReviewSession {
         let save: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
             let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+            guard resolved.lastPathComponent.lowercased() != ".markdown-review.json",
+                  url.lastPathComponent.lowercased() != ".markdown-review.json" else {
+                self.present(ReviewAppError("Escolha um caminho diferente do arquivo de comentários pessoais."), in: window)
+                return
+            }
             guard !self.allFiles.contains(where: { $0.sourceURL?.resolvingSymlinksInPath().standardizedFileURL == resolved }) else {
                 self.present(ReviewAppError("Escolha um caminho diferente dos arquivos abertos."), in: window)
                 return

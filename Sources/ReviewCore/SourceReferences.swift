@@ -4,6 +4,12 @@ public struct SourceReference: Codable, Equatable {
     public let path: String
     public let firstLine: Int?
     public let lastLine: Int?
+
+    public init(path: String, firstLine: Int?, lastLine: Int?) {
+        self.path = path
+        self.firstLine = firstLine
+        self.lastLine = lastLine
+    }
 }
 
 enum ReferenceSyntax {

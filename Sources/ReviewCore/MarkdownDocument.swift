@@ -13,10 +13,10 @@ public struct ReviewSnapshot: Codable {
     let firstLine: Int?
 
     init(url: URL, bytes: Data?, inlineTitle: String?, format: ReviewInput.Format,
-         language: String?, firstLine: Int?, imageByteLimit: Int,
+         language: String?, firstLine: Int?, imageByteLimit: Int, imageRoot: URL? = nil,
          resolve: (String) -> SourceReference?) throws {
         let input = try MarkdownInput(url: url, bytes: bytes)
-        let images = ImageLibrary(directory: url.deletingLastPathComponent(), byteLimit: imageByteLimit)
+        let images = ImageLibrary(directory: url.deletingLastPathComponent(), byteLimit: imageByteLimit, root: imageRoot)
         path = inlineTitle == nil ? url.path : "inline:" + url.deletingPathExtension().lastPathComponent
         self.inlineTitle = inlineTitle
         self.bytes = input.bytes
@@ -62,6 +62,7 @@ public struct MarkdownDocument {
     public struct Section: Identifiable {
         public let id: String
         public let title: String
+        public let slug: String
         public let level: Int
     }
 
@@ -73,14 +74,14 @@ public struct MarkdownDocument {
     public let format: ReviewInput.Format
     private let targets: [String: ReviewTarget]
 
-    public init(snapshot: ReviewSnapshot, codeReview: Bool = false) throws {
+    public init(snapshot: ReviewSnapshot, codeReview: Bool = false, localLinks: Bool = false) throws {
         let url = URL(fileURLWithPath: snapshot.path)
         let input = try MarkdownInput(url: url, bytes: snapshot.bytes)
         format = snapshot.format ?? (snapshot.plainSource == true ? .code : .markdown)
         identity = DocumentIdentity(path: snapshot.path, bytes: input.bytes, title: snapshot.inlineTitle,
                                     format: snapshot.format, language: snapshot.language, firstLine: snapshot.firstLine)
         let renderer = DocumentRenderer(source: input.source, codeReview: codeReview,
-                                        references: snapshot.references ?? [:],
+                                        references: snapshot.references ?? [:], localLinks: localLinks,
                                         localImage: { snapshot.localImages[$0] })
         if format == .markdown {
             let metadata = input.frontMatter.map(renderer.renderFrontMatter) ?? ""
@@ -180,12 +181,14 @@ private final class DocumentRenderer {
     private let localImage: (String) -> String?
     private let codeReview: Bool
     private let references: [String: SourceReference]
+    private let localLinks: Bool
+    private var slugs = MarkdownSectionSlugs()
     private var insideLink = false
     private(set) var targets: [String: ReviewTarget] = [:]
     private(set) var sections: [MarkdownDocument.Section] = []
     private(set) var codeReviewItems: [CodeReviewItem] = []
 
-    init(source: String, codeReview: Bool, references: [String: SourceReference],
+    init(source: String, codeReview: Bool, references: [String: SourceReference], localLinks: Bool,
          localImage: @escaping (String) -> String?) {
         bytes = Array(source.utf8)
         var offsets = [0]
@@ -197,6 +200,7 @@ private final class DocumentRenderer {
         lineStarts = offsets
         self.codeReview = codeReview
         self.references = references
+        self.localLinks = localLinks
         self.localImage = localImage
     }
 
@@ -298,7 +302,7 @@ private final class DocumentRenderer {
             return "<del>\(children(node))</del>"
         case let code as InlineCode:
             let content = "<code>\(escape(code.code))</code>"
-            return referenceLink(code.code, content: content) ?? content
+            return referenceLink(code.code, content: content) ?? localReference(code.code, content: content) ?? content
         case is SoftBreak:
             return "\n"
         case is LineBreak:
@@ -310,6 +314,9 @@ private final class DocumentRenderer {
             let label = children(link)
             insideLink = false
             let destination = link.destination ?? ""
+            if localLinks, !destination.isEmpty {
+                return clickableLink(destination, content: label)
+            }
             return referenceLink(destination, content: label)
                 ?? "<span class=\"link\" title=\"\(escape(destination))\">\(label)</span>"
         case let image as Image:
@@ -333,16 +340,28 @@ private final class DocumentRenderer {
 
     private func referenceLink(_ raw: String, content: String) -> String? {
         guard !insideLink, references[raw] != nil else { return nil }
-        return "<a href=\"#\" class=\"link\" data-file-reference=\"\(escape(raw))\" title=\"\(escape(raw))\">\(content)</a>"
+        return clickableLink(raw, content: content)
+    }
+
+    private func localReference(_ raw: String, content: String) -> String? {
+        guard localLinks, !insideLink,
+              let reference = ReferenceSyntax.parse(raw), reference.firstLine != nil,
+              LocalMarkdown.supports(URL(fileURLWithPath: reference.path)) else { return nil }
+        return clickableLink(raw, content: content)
+    }
+
+    private func clickableLink(_ raw: String, content: String) -> String {
+        "<a href=\"#\" class=\"link\" data-file-reference=\"\(escape(raw))\" title=\"\(escape(raw))\">\(content)</a>"
     }
 
     private func renderText(_ value: String) -> String {
-        guard !insideLink, !references.isEmpty else { return escape(value) }
+        guard !insideLink, localLinks || !references.isEmpty else { return escape(value) }
         var result = ""
         var start = value.startIndex
         for range in ReferenceSyntax.pathRanges(in: value) {
             let raw = String(value[range])
-            guard let link = referenceLink(raw, content: escape(raw)) else { continue }
+            guard let link = referenceLink(raw, content: escape(raw))
+                ?? localReference(raw, content: escape(raw)) else { continue }
             result += escape(String(value[start..<range.lowerBound])) + link
             start = range.upperBound
         }
@@ -377,7 +396,8 @@ private final class DocumentRenderer {
         targets[id] = target
         if let heading {
             let title = sectionTitle(heading).trimmingCharacters(in: .whitespacesAndNewlines)
-            sections.append(.init(id: id, title: title.isEmpty ? "Título sem texto" : title, level: heading.level))
+            sections.append(.init(id: id, title: title.isEmpty ? "Título sem texto" : title,
+                                  slug: slugs.next(for: title), level: heading.level))
         }
         let line = target.sourceRange.start.line
         let button = insideLink ? "" : commentButton(id: id, line: line)
@@ -438,20 +458,24 @@ private final class DocumentRenderer {
 
 private final class ImageLibrary {
     private let directory: URL
+    private let readerRoot: URL?
     private let byteLimit: Int
     private var imageCache: [URL: String] = [:]
     private var embeddedImageBytes = 0
 
-    init(directory: URL, byteLimit: Int) {
-        self.directory = directory.resolvingSymlinksInPath().standardizedFileURL
+    init(directory: URL, byteLimit: Int, root: URL?) {
+        self.directory = root == nil ? directory.resolvingSymlinksInPath().standardizedFileURL : directory
+        self.readerRoot = root
         self.byteLimit = byteLimit
     }
 
     func embed(_ source: String) -> String? {
         guard byteLimit > 0, let relative = URLComponents(string: source), relative.scheme == nil, relative.host == nil,
               !relative.path.hasPrefix("/"), !relative.path.isEmpty else { return nil }
-        let file = directory.appendingPathComponent(relative.path).standardizedFileURL.resolvingSymlinksInPath()
-        guard file.pathComponents.starts(with: directory.pathComponents) else { return nil }
+        let candidate = directory.appendingPathComponent(relative.path)
+        let file = readerRoot == nil ? candidate.standardizedFileURL.resolvingSymlinksInPath()
+            : LocalMarkdown.canonical(candidate)
+        guard file.pathComponents.starts(with: (readerRoot ?? directory).pathComponents) else { return nil }
         if let cached = imageCache[file] { return cached }
         let types = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
                      "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml"]
