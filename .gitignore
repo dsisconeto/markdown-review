@@ -19,3 +19,6 @@ build/
 *.app/
 .env
 .env.*
+
+# Local refinement drafts
+/.tasks/
