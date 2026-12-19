@@ -1,0 +1,303 @@
+import AppKit
+import ReviewCore
+import SwiftUI
+
+struct LocalReaderView: View {
+    @Bindable var reader: LocalReader
+    let open: () -> Void
+    let openOutside: (URL, String?) -> Void
+
+    private let panel = Color(red: 0.967, green: 0.951, blue: 0.930)
+    private let accent = Color(red: 0.61, green: 0.23, blue: 0.12)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            HStack(spacing: 0) {
+                if showsTree || reader.activeFile?.document.sections.isEmpty == false {
+                    sidebar
+                        .frame(width: 220)
+                        .background(panel)
+                    Divider()
+                }
+                if let file = reader.activeFile {
+                    canvas(file)
+                    if reader.commentsVisible {
+                        Divider()
+                        comments(file)
+                            .id(file.id)
+                            .frame(width: 305)
+                            .background(panel)
+                    }
+                } else {
+                    ContentUnavailableView {
+                        Label(reader.loadFailed ? "Não foi possível ler a aula" : "Nenhum Markdown nesta pasta",
+                              systemImage: "doc.text")
+                    } actions: {
+                        Button("Abrir…", action: open)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .background(Color(red: 0.988, green: 0.984, blue: 0.973))
+        .tint(accent)
+        .alert("Markdown Review", isPresented: Binding(
+            get: { reader.message != nil }, set: { if !$0 { reader.message = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(reader.message ?? "")
+        }
+        .alert("Abrir fora da pasta?", isPresented: Binding(
+            get: { reader.externalPage != nil }, set: { if !$0 { reader.externalPage = nil } }
+        ), presenting: reader.externalPage) { target in
+            Button("Abrir em outra janela") { openOutside(target.url, target.fragment) }
+            Button("Cancelar", role: .cancel) {}
+        } message: { target in
+            Text(target.url.path)
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Markdown Review").font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Text(reader.activeFile?.name ?? reader.title)
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            HStack(spacing: 4) {
+                Button(action: reader.back) {
+                    Image(systemName: "chevron.left")
+                }
+                .disabled(!reader.canGoBack)
+                .accessibilityLabel("Voltar")
+                .help("Voltar")
+                Button(action: reader.forward) {
+                    Image(systemName: "chevron.right")
+                }
+                .disabled(!reader.canGoForward)
+                .accessibilityLabel("Avançar")
+                .help("Avançar")
+            }
+            Spacer()
+            Button("Abrir…", systemImage: "folder", action: open)
+            if let file = reader.activeFile {
+                Toggle(isOn: $reader.commentsVisible) {
+                    Label("Comentários (\(file.entries.count))", systemImage: "bubble")
+                }
+                .toggleStyle(.button)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+    }
+
+    private var showsTree: Bool { reader.library.root != nil || reader.library.nodes.count > 1 }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showsTree {
+                if reader.library.root != nil {
+                    Text(reader.title)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding([.top, .horizontal], 14)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(reader.library.nodes) { node in
+                            LocalFileRow(reader: reader, node: node)
+                        }
+                    }
+                    .padding(10)
+                }
+                .frame(maxHeight: reader.activeFile?.document.sections.isEmpty == false ? 260 : .infinity)
+            }
+            if let file = reader.activeFile, !file.document.sections.isEmpty {
+                if showsTree { Divider() }
+                Text("Sumário")
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .padding([.top, .horizontal], 14)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(file.document.sections) { section in
+                            Button {
+                                reader.selectSection(section, in: file)
+                            } label: {
+                                Text(section.title)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.leading, CGFloat(min(section.level - 1, 4)) * 8)
+                                    .padding(.vertical, 4)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(14)
+                }
+                .id(file.id)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func canvas(_ file: ReviewFile) -> some View {
+        DocumentCanvas(
+            file: file, commentsEnabled: true, saved: file.allAnchors, active: file.activeAnchors,
+            jumpRequest: file.jumpRequest, location: nil,
+            reader: .init(request: reader.position, link: { reader.link($0, in: file, scroll: $1) },
+                          scrolled: { reader.scrolled($0, in: file) }),
+            openReference: { _ in }
+        )
+        .id(file.id)
+        .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func comments(_ file: ReviewFile) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Comentários \(file.entries.count)")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            if let error = reader.notesError(for: file) {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let draft = file.draft {
+                editor(file, draft: draft)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if file.entries.isEmpty && file.draft == nil {
+                        Text("Selecione texto ou use o + de um bloco para comentar.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(file.entries) { entry in
+                        note(entry, in: file)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            Text("Arquivo de comentários")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(reader.notesPath(for: file))
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .help("Se esta pasta for compartilhada ou versionada, as anotações podem acompanhar o material.")
+        }
+        .padding(14)
+    }
+
+    private func editor(_ file: ReviewFile, draft: ReviewFile.Draft) -> some View {
+        @Bindable var file = file
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(draft.existing == nil ? "Novo comentário" : "Editar comentário")
+                .font(.headline)
+            if let target = draft.targets.first {
+                Text(target.preview)
+                    .lineLimit(3)
+                    .foregroundStyle(.secondary)
+            }
+            TextEditor(text: $file.draftText)
+                .font(.body)
+                .frame(height: 84)
+                .accessibilityLabel("Texto do comentário")
+            HStack {
+                Button("Cancelar") { file.cancelDraft() }
+                Button("Copiar") { copy(file.draftText) }
+                    .disabled(file.draftText.isEmpty)
+                Spacer()
+                Button("Salvar") { _ = reader.save(file) }
+                    .disabled(!file.canSaveDraft)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    private func note(_ entry: ReviewFile.Entry, in file: ReviewFile) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if reader.isOld(entry) {
+                    Label("Versão anterior", systemImage: "clock.arrow.circlepath")
+                } else if let target = entry.comment.targets.first {
+                    Text(target.lineLabel)
+                }
+                Spacer()
+                Menu {
+                    if !reader.isOld(entry) {
+                        Button("Localizar") { file.select(entry) }
+                    }
+                    Button("Editar") { file.edit(entry) }
+                    Button("Copiar texto") { copy(entry.comment.body) }
+                    Button("Excluir", role: .destructive) { reader.remove(entry, in: file) }
+                } label: { Image(systemName: "ellipsis") }
+                .fixedSize()
+                .accessibilityLabel("Ações do comentário")
+                .disabled(file.draft != nil)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            ForEach(Array(entry.comment.targets.enumerated()), id: \.offset) { _, target in
+                Text(target.preview).italic().foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Text(entry.comment.body).textSelection(.enabled)
+            if !reader.isOld(entry) {
+                Button("Localizar") { file.select(entry) }
+                    .buttonStyle(.link)
+                    .disabled(file.draft != nil)
+            }
+        }
+        .padding(10)
+        .background(.white, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(accent.opacity(file.selectedID == entry.id ? 0.45 : 0.13)))
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+private struct LocalFileRow: View {
+    @Bindable var reader: LocalReader
+    let node: LocalMarkdown.Node
+
+    var body: some View {
+        if let children = node.children {
+            DisclosureGroup(isExpanded: Binding(
+                get: { reader.expanded.contains(node.url) },
+                set: { if $0 { reader.expanded.insert(node.url) } else { reader.expanded.remove(node.url) } }
+            )) {
+                ForEach(children) { child in LocalFileRow(reader: reader, node: child) }
+            } label: {
+                Label(node.url.lastPathComponent, systemImage: "folder")
+                    .lineLimit(1)
+                    .help(node.url.lastPathComponent)
+            }
+        } else {
+            let active = reader.activeFile?.sourceURL == node.url
+            Button {
+                reader.open(node.url)
+            } label: {
+                Label(node.url.lastPathComponent, systemImage: "doc.text")
+                    .fontWeight(active ? .semibold : .regular)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(.tint.opacity(active ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .help(node.url.path)
+        }
+    }
+}

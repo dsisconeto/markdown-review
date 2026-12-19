@@ -9,7 +9,14 @@ struct DocumentCanvas: NSViewRepresentable {
     let active: [CanvasTarget]
     let jumpRequest: Int
     let location: SourceReference?
+    var reader: ReaderActions? = nil
     let openReference: (SourceReference) -> Void
+
+    struct ReaderActions {
+        let request: ReaderPosition
+        let link: (String, Double) -> Void
+        let scrolled: (Double) -> Void
+    }
 
     private static let mermaidScript: String? = {
         guard let library = resource("mermaid.min", withExtension: "js"),
@@ -32,7 +39,7 @@ struct DocumentCanvas: NSViewRepresentable {
             ?? Bundle.module.url(forResource: name, withExtension: ext)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(file: file, openReference: openReference) }
+    func makeCoordinator() -> Coordinator { Coordinator(file: file, reader: reader, openReference: openReference) }
 
     func makeNSView(context: Context) -> WKWebView {
         let html = file.document.html
@@ -52,6 +59,10 @@ struct DocumentCanvas: NSViewRepresentable {
         }
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: "fileReferences")
+        if reader != nil {
+            configuration.userContentController.add(context.coordinator, name: "readerLinks")
+            configuration.userContentController.add(context.coordinator, name: "readerScroll")
+        }
         if commentsEnabled {
             configuration.userContentController.add(context.coordinator, name: "anchors")
         }
@@ -87,6 +98,7 @@ struct DocumentCanvas: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.updateReader(reader, in: webView)
         context.coordinator.update(saved: saved, active: active, jumpRequest: jumpRequest,
                                    location: location, in: webView)
     }
@@ -94,6 +106,8 @@ struct DocumentCanvas: NSViewRepresentable {
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "anchors")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "fileReferences")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerLinks")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerScroll")
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -105,14 +119,27 @@ struct DocumentCanvas: NSViewRepresentable {
         private var location: SourceReference?
         private var pendingSection: String?
         private var ready = false
+        private var reader: ReaderActions?
 
-        init(file: ReviewFile, openReference: @escaping (SourceReference) -> Void) {
+        init(file: ReviewFile, reader: ReaderActions?, openReference: @escaping (SourceReference) -> Void) {
             self.file = file
+            self.reader = reader
             self.openReference = openReference
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let json = message.body as? String else { return }
+            guard message.frameInfo.isMainFrame else { return }
+            if message.name == "readerLinks",
+               let request = message.body as? [String: Any],
+               let link = request["link"] as? String, let scroll = request["scroll"] as? Double {
+                reader?.link(link, scroll)
+                return
+            }
+            if message.name == "readerScroll", let scroll = message.body as? Double {
+                reader?.scrolled(scroll)
+                return
+            }
+            guard let json = message.body as? String else { return }
             if message.name == "fileReferences" {
                 if let reference = file?.document.references[json] { openReference(reference) }
                 return
@@ -124,10 +151,32 @@ struct DocumentCanvas: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
             paint(in: webView, jump: false)
-            showLocation(in: webView, jump: location != nil)
+            if reader != nil { restoreReader(in: webView) }
+            else { showLocation(location, in: webView, jump: location != nil) }
             if let id = pendingSection {
                 pendingSection = nil
                 showSection(id, in: webView)
+            }
+        }
+
+        func updateReader(_ newReader: ReaderActions?, in webView: WKWebView) {
+            let changed = reader?.request.id != newReader?.request.id
+            reader = newReader
+            if changed { restoreReader(in: webView) }
+        }
+
+        private func restoreReader(in webView: WKWebView) {
+            guard ready, let reader else { return }
+            switch reader.request.destination {
+            case .offset(let offset):
+                showLocation(nil, in: webView, jump: false)
+                webView.callAsyncJavaScript("window.scrollTo(0, offset)", arguments: ["offset": offset],
+                                            in: nil, in: .page, completionHandler: nil)
+            case .section(let id):
+                showLocation(nil, in: webView, jump: false)
+                showSection(id, in: webView)
+            case .lines(let reference):
+                showLocation(reference, in: webView, jump: true)
             }
         }
 
@@ -152,10 +201,14 @@ struct DocumentCanvas: NSViewRepresentable {
             self.jumpRequest = jumpRequest
             self.location = location
             paint(in: webView, jump: jump)
-            if locationChanged || (jump && location != nil) { showLocation(in: webView, jump: jump && location != nil) }
+            if reader != nil {
+                if jump && !active.isEmpty { showLocation(nil, in: webView, jump: false) }
+            } else if locationChanged || (jump && location != nil) {
+                showLocation(location, in: webView, jump: jump && location != nil)
+            }
         }
 
-        private func showLocation(in webView: WKWebView, jump: Bool) {
+        private func showLocation(_ location: SourceReference?, in webView: WKWebView, jump: Bool) {
             guard ready else { return }
             webView.callAsyncJavaScript(
                 "window.showSourceLocation(first, last, jump)",

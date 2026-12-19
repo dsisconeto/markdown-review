@@ -17,6 +17,7 @@ struct ReviewApp {
 @MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var windows: [ObjectIdentifier: ReviewWindow] = [:]
+    private var readers: [ObjectIdentifier: LocalReaderWindow] = [:]
     private var welcome: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) { installMenu() }
@@ -26,12 +27,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        if windows.isEmpty { showWelcome() }
+        if windows.isEmpty && readers.isEmpty { showWelcome() }
         return true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows && windows.isEmpty { showWelcome() }
+        if !hasVisibleWindows && windows.isEmpty && readers.isEmpty { showWelcome() }
         return true
     }
 
@@ -46,7 +47,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard windows.values.allSatisfy({ $0.session.approveClosing() }) else { return .terminateCancel }
+        guard windows.values.allSatisfy({ $0.session.approveClosing() }),
+              readers.values.allSatisfy({ $0.reader.approveClosing() }) else { return .terminateCancel }
         windows.values.forEach { $0.session.notifyCancellation() }
         sender.setActivationPolicy(.accessory)
         return .terminateNow
@@ -54,17 +56,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    @objc private func chooseFile() {
+    @objc private func chooseFile() { chooseFiles(review: false) }
+
+    @objc private func chooseReviewFiles() { chooseFiles(review: true) }
+
+    private func chooseFiles(review: Bool) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "md"), UTType(filenameExtension: "markdown"),
                                      UTType(filenameExtension: "mdown"), .text, .sourceCode].compactMap { $0 }
         panel.allowsOtherFileTypes = true
-        panel.canChooseDirectories = false
+        panel.canChooseDirectories = !review
         panel.allowsMultipleSelection = true
-        panel.prompt = "Abrir"
+        panel.prompt = review ? "Revisar" : "Abrir"
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK else { return }
-            _ = self?.open(panel.urls)
+            _ = self?.open(panel.urls, manualReview: review)
         }
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window, completionHandler: finish)
@@ -81,6 +87,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let session = (NSApp.keyWindow?.windowController as? ReviewWindow)?.session
         if menuItem.action == #selector(commentOnSelection) {
+            if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
+                return reader.activeFile?.commentSelection != nil
+            }
             guard let session, let file = session.activeFile else { return false }
             return session.allowsInlineComments(file)
         }
@@ -98,7 +107,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     @objc private func commentOnSelection() {
-        (NSApp.keyWindow?.windowController as? ReviewWindow)?.session.activeFile?.commentSelection?()
+        if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
+            reader.activeFile?.commentSelection?()
+        } else {
+            (NSApp.keyWindow?.windowController as? ReviewWindow)?.session.activeFile?.commentSelection?()
+        }
     }
 
     @objc private func reviewCopiedText() { _ = open([], clipboardMode: .review) }
@@ -119,7 +132,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         _ = open([], clipboardMode: .review, clipboardLanguage: language.stringValue)
     }
 
-    private func open(_ urls: [URL], clipboardMode: ReviewInput.Mode? = nil, clipboardLanguage: String? = nil) -> Bool {
+    private func open(_ urls: [URL], clipboardMode: ReviewInput.Mode? = nil,
+                      clipboardLanguage: String? = nil, manualReview: Bool = false) -> Bool {
         var responseURL: URL?
         do {
             let request: ReviewRequest
@@ -146,6 +160,20 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 responseURL = directory.appendingPathComponent(ReviewRequest.responseFilename)
                 request = try JSONDecoder().decode(ReviewRequest.self, from: Data(contentsOf: url))
             } else {
+                if !manualReview {
+                    let folders = urls.filter(LocalMarkdown.isFolder)
+                    if !folders.isEmpty {
+                        guard urls.count == 1 else {
+                            throw ReviewAppError("Escolha uma pasta ou selecione apenas arquivos.")
+                        }
+                        showReader(try LocalMarkdown(folder: folders[0]))
+                        return true
+                    }
+                    if !urls.isEmpty, urls.allSatisfy(LocalMarkdown.supports) {
+                        showReader(LocalMarkdown(files: urls))
+                        return true
+                    }
+                }
                 request = try ReviewRequest(urls: urls)
             }
             let codeReview = request.codeReview
@@ -192,6 +220,30 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
     }
 
+    private func showReader(_ library: LocalMarkdown, fragment: String? = nil) {
+        let controller = LocalReaderWindow(
+            reader: LocalReader(library: library, fragment: fragment),
+            open: { [weak self] in self?.chooseFile() },
+            openOutside: { [weak self] url, fragment in
+                guard let self else { return }
+                do {
+                    let file = try library.localFile(at: url)
+                    self.showReader(LocalMarkdown(files: [file]), fragment: fragment)
+                } catch {
+                    if let window = NSApp.keyWindow { NSAlert(error: error).beginSheetModal(for: window) }
+                }
+            }
+        )
+        let id = ObjectIdentifier(controller)
+        controller.didClose = { [weak self] in self?.readers.removeValue(forKey: id) }
+        readers[id] = controller
+        NSApp.activate()
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        welcome?.close()
+        welcome = nil
+    }
+
     private func showWelcome() {
         if let welcome {
             welcome.makeKeyAndOrderFront(nil)
@@ -220,7 +272,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         attach(app, to: main, title: "Markdown Review")
 
         let file = NSMenu(title: "Arquivo")
-        add(file, "Abrir arquivos…", #selector(chooseFile), "o")
+        add(file, "Abrir…", #selector(chooseFile), "o")
+        add(file, "Revisar arquivos…", #selector(chooseReviewFiles), "")
         add(file, "Revisar texto copiado", #selector(reviewCopiedText), "")
         add(file, "Revisar código copiado…", #selector(reviewCopiedCode), "")
         add(file, "Ler texto copiado", #selector(readCopiedText), "")
@@ -303,4 +356,31 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
         session.notifyCancellation()
         didClose?()
     }
+}
+
+
+@MainActor
+private final class LocalReaderWindow: NSWindowController, NSWindowDelegate {
+    let reader: LocalReader
+    var didClose: (() -> Void)?
+
+    init(reader: LocalReader, open: @escaping () -> Void, openOutside: @escaping (URL, String?) -> Void) {
+        self.reader = reader
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1260, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
+        )
+        super.init(window: window)
+        window.title = reader.title
+        window.minSize = NSSize(width: 900, height: 490)
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = NSHostingView(rootView: LocalReaderView(reader: reader, open: open, openOutside: openOutside))
+        window.delegate = self
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { reader.approveClosing() }
+    func windowWillClose(_ notification: Notification) { didClose?() }
 }
