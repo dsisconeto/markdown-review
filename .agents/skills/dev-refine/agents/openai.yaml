@@ -1,0 +1,4 @@
+interface:
+  display_name: "Refinamento do Markdown Review"
+  short_description: "Refine tickets MarkReve com Jira e Stitch no Mac"
+  default_prompt: "Use $dev-refine para refinar um ticket MarkReve, gerar prévias no Stitch se houver mudança visual e publicar no Jira após aprovação."
