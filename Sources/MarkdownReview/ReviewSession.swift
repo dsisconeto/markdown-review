@@ -233,6 +233,11 @@ final class ReviewSession {
         tree.isEmpty ? allFiles.map(\.id) : tree.flatMap(\.fileIDs)
     }
 
+    func receiveSearchIndex(_ blocks: [[String]]?, requestID: UUID, from file: ReviewFile, revision: Int) {
+        guard activeFile === file, file.documentRevision == revision else { return }
+        search.receiveIndex(blocks, requestID: requestID, session: self)
+    }
+
     func closeSearch() {
         search.close()
         activeFile?.focusDocument?()

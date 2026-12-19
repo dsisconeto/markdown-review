@@ -63,6 +63,34 @@ final class SessionSearchTests: XCTestCase {
     }
 
     @MainActor
+    func testStaleCanvasFailureDoesNotConsumeTheActiveIndexRequest() async throws {
+        let session = try makeSession()
+        let previous = try XCTUnwrap(session.activeFile)
+        session.search.open()
+        session.search.setQuery("download", session: session)
+        let request = try XCTUnwrap(session.search.indexRequest)
+
+        let current = session.allFiles[1]
+        session.activeFile = current
+        session.receiveSearchIndex(nil, requestID: request.id, from: previous, revision: previous.documentRevision)
+        XCTAssertEqual(session.search.indexRequest?.id, request.id)
+        XCTAssertFalse(session.search.indexFailed)
+
+        let revision = current.documentRevision
+        current.reload(try document(current.id, contents: "new fixture"))
+        XCTAssertGreaterThan(current.documentRevision, revision)
+        session.receiveSearchIndex(nil, requestID: request.id, from: current, revision: revision)
+        XCTAssertEqual(session.search.indexRequest?.id, request.id)
+        XCTAssertFalse(session.search.indexFailed)
+
+        session.receiveSearchIndex([[], ["download"], [], []], requestID: request.id,
+                                   from: current, revision: current.documentRevision)
+        XCTAssertNil(session.search.indexRequest)
+        XCTAssertEqual(session.search.selected?.file, current.id)
+        XCTAssertEqual(session.search.results.count, 1)
+    }
+
+    @MainActor
     private func makeSession() throws -> ReviewSession {
         let plan = try document("/fixtures/first/plano.md")
         let reading = try document("/fixtures/info.md")
@@ -72,8 +100,8 @@ final class SessionSearchTests: XCTestCase {
                              responseURL: nil, codeReview: false, interaction: nil)
     }
 
-    private func document(_ path: String) throws -> MarkdownDocument {
-        let snapshot = try ReviewSnapshot(url: URL(fileURLWithPath: path), bytes: Data("fixture".utf8),
+    private func document(_ path: String, contents: String = "fixture") throws -> MarkdownDocument {
+        let snapshot = try ReviewSnapshot(url: URL(fileURLWithPath: path), bytes: Data(contents.utf8),
                                           inlineTitle: nil, format: .markdown, language: nil, firstLine: nil,
                                           imageByteLimit: 0, resolve: { _ in nil })
         return try MarkdownDocument(snapshot: snapshot)

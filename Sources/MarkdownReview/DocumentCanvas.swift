@@ -124,6 +124,7 @@ struct DocumentCanvas: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.stopSearch()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "anchors")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "fileReferences")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerLinks")
@@ -256,9 +257,15 @@ struct DocumentCanvas: NSViewRepresentable {
                 "return window.indexReviewDocuments(documents)",
                 arguments: ["documents": request.documents],
                 in: nil, in: Self.searchWorld
-            ) { result in
+            ) { [weak self] result in
+                guard self?.searchRequest?.id == request.id else { return }
                 receive((try? result.get()) as? [[String]], request.id)
             }
+        }
+
+        func stopSearch() {
+            searchRequest = nil
+            receiveSearchIndex = nil
         }
 
         private func paintSearch(in webView: WKWebView, jump: Bool) {

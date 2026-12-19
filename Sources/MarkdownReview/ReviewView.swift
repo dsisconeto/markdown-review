@@ -221,7 +221,8 @@ struct ReviewView: View {
     }
 
     private func documentLayout(file: ReviewFile) -> some View {
-        HStack(spacing: 0) {
+        let revision = file.documentRevision
+        return HStack(spacing: 0) {
             if !session.tree.isEmpty || !file.document.sections.isEmpty {
                 VStack(spacing: 0) {
                     if !session.tree.isEmpty {
@@ -245,7 +246,7 @@ struct ReviewView: View {
                 active: file.activeAnchors, jumpRequest: file.jumpRequest, location: file.sourceLocation,
                 search: session.search.canvas(for: file), searchRequest: session.search.indexRequest,
                 receiveSearchIndex: { blocks, requestID in
-                    session.search.receiveIndex(blocks, requestID: requestID, session: session)
+                    session.receiveSearchIndex(blocks, requestID: requestID, from: file, revision: revision)
                 }, openReference: session.open
             )
             .id("\(file.id):\(file.documentRevision)")

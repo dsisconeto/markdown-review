@@ -3,17 +3,27 @@
   if (!canvas) return;
 
   function blocks(root) {
+    // Mermaid blocks stay excluded even when rendering fails and the source is visible.
     return [...root.querySelectorAll('[data-text]')]
       .filter(block => !block.closest('[data-kind="mermaid"], [hidden]'));
   }
 
   // The same projection supplies the index and maps UTF-16 matches back to real DOM nodes.
-  // Generated gutters and controls are outside data-text. Images and hard breaks separate words.
+  // Generated gutters and controls are outside data-text. Images and hard breaks separate
+  // searchable runs so a query cannot match space that has no visible text.
   function project(block, keepPositions) {
-    let text = '';
-    const pieces = [];
+    const runs = [];
     const preserveWhitespace = Boolean(block.closest('pre, .source-text'));
+    let text = '';
+    let pieces = [];
     let space;
+
+    function finishRun() {
+      if (text) runs.push({ text, pieces });
+      text = '';
+      pieces = [];
+      space = undefined;
+    }
 
     function append(value, node, offset) {
       if (keepPositions && node) {
@@ -41,14 +51,15 @@
       }
       if (node.nodeType !== Node.ELEMENT_NODE || node.hidden) return;
       if (node.matches('br, [data-kind="image"]')) {
-        if (text && !space) space = {};
+        finishRun();
         return;
       }
       for (const child of node.childNodes) visit(child);
     }
 
     visit(block);
-    return { text, pieces };
+    finishRun();
+    return runs;
   }
 
   function firstMatchingIndex(pieces, predicate) {
@@ -77,12 +88,13 @@
     const template = document.createElement('template');
     return documents.map(html => {
       template.innerHTML = html;
-      return blocks(template.content).map(block => project(block, false).text);
+      return blocks(template.content).flatMap(block => project(block, false).map(run => run.text));
     });
   };
 
   const supportsHighlights = Boolean(window.Highlight && CSS.highlights);
   let sequence = 0;
+  let canvasRuns;
   let fallback = [];
   let overlay;
   let scheduled = false;
@@ -145,13 +157,11 @@
   window.paintReviewSearch = (matches, active, jump, nextSequence) => {
     if (nextSequence <= sequence) return;
     sequence = nextSequence;
-    const elements = matches.length ? blocks(canvas) : [];
-    const projections = new Map();
+    if (matches.length && !canvasRuns) canvasRuns = blocks(canvas).flatMap(block => project(block, true));
     const ranges = matches.flatMap((match, index) => {
-      const block = elements[match.block];
-      if (!block) return [];
-      if (!projections.has(block)) projections.set(block, project(block, true));
-      const range = rangeFor(projections.get(block), match);
+      const run = canvasRuns[match.block];
+      if (!run) return [];
+      const range = rangeFor(run, match);
       return range ? [{ range, current: index === active }] : [];
     });
     const current = ranges.find(item => item.current)?.range;
