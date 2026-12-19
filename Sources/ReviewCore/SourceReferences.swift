@@ -44,7 +44,8 @@ public extension ReviewRequest {
     }
 
     init(documents: [ReviewInput], codeReview: Bool = false, sourceRoot: URL? = nil,
-         resolveInlineReferences: Bool = true, interaction: ReviewInteraction? = nil) throws {
+         resolveInlineReferences: Bool = true, interaction: ReviewInteraction? = nil,
+         live: LiveReview.Configuration? = nil) throws {
         let urls = documents.compactMap(\.url)
         guard !documents.isEmpty || interaction != nil else { throw ReviewInputError.empty }
         guard Set(urls.map { $0.resolvingSymlinksInPath().standardizedFileURL }).count == urls.count else {
@@ -83,7 +84,7 @@ public extension ReviewRequest {
             index += 1
         }
         self.init(snapshots: snapshots, codeReview: codeReview && !snapshots.isEmpty,
-                  relatedFiles: relatedFiles, readingFiles: readingFiles, interaction: interaction)
+                  relatedFiles: relatedFiles, readingFiles: readingFiles, interaction: interaction, live: live)
     }
 }
 

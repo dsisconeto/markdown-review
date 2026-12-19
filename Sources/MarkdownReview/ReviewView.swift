@@ -42,6 +42,12 @@ struct ReviewView: View {
                     }
                 }
                 Spacer(minLength: 10)
+                if session.liveDirectory != nil {
+                    Button(session.liveFrozen ? "Retomar" : "Congelar",
+                           systemImage: session.liveFrozen ? "play" : "pause", action: session.toggleLiveFreeze)
+                        .buttonStyle(ReviewButtonStyle())
+                        .help("Controla o envio de comentários e a atualização do documento.")
+                }
                 if session.interaction == nil {
                     Button("Abrir…", systemImage: "folder", action: open)
                         .buttonStyle(ReviewButtonStyle())
@@ -51,14 +57,30 @@ struct ReviewView: View {
                         action: finish
                     )
                     .buttonStyle(ReviewButtonStyle(fill: requestsChanges ? accent : approval))
-                    .disabled(session.hasDraft)
-                    .help(session.hasDraft ? "Salve ou cancele os comentários em edição antes de concluir." : "")
+                    .disabled(session.finishBlocker != nil)
+                    .help(session.finishBlocker ?? "")
                 }
             }
             .padding(.horizontal, 21)
             .frame(height: 61)
             .background(paper)
             Rectangle().fill(line).frame(height: 1)
+
+            if session.liveDirectory != nil {
+                HStack(spacing: 10) {
+                    Text(session.liveStatus).fontWeight(.semibold)
+                    if let message = session.liveError ?? session.liveMessage {
+                        Text(message).textSelection(.enabled)
+                    }
+                    Spacer()
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(session.liveError == nil ? muted : accent)
+                .padding(.horizontal, 21)
+                .padding(.vertical, 8)
+                .background(sidebar)
+                Rectangle().fill(line).frame(height: 1)
+            }
 
             if let instructions = session.interaction?.instructions, !instructions.isEmpty {
                 ScrollView {
@@ -114,6 +136,13 @@ struct ReviewView: View {
             }
         }
         .foregroundStyle(ink)
+        .task {
+            guard session.liveDirectory != nil else { return }
+            while !Task.isCancelled {
+                session.processLive()
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
         .onChange(of: file?.draft != nil) { _, editing in
             if editing { showFields = false }
         }
@@ -144,7 +173,7 @@ struct ReviewView: View {
                 active: file.activeAnchors, jumpRequest: file.jumpRequest, location: file.sourceLocation,
                 openReference: session.open
             )
-            .id(file.id)
+            .id("\(file.id):\(file.documentRevision)")
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
             let fields = session.interaction?.fields ?? []
             let documentControls = !file.findings.isEmpty || session.allowsInlineComments(file)
@@ -165,7 +194,7 @@ struct ReviewView: View {
                     } else if !file.findings.isEmpty {
                         FindingsSidebar(file: file, interaction: session.interaction).id(file.id)
                     } else if session.allowsInlineComments(file) {
-                        CommentSidebar(file: file).id(file.id)
+                        CommentSidebar(file: file, live: session.liveDirectory != nil && !session.liveFrozen).id(file.id)
                     } else if file.isReadOnly {
                         VStack(alignment: .leading) {
                             Text(file.role == .reading ? "Conteúdo informativo" : "Arquivo de referência")
@@ -181,8 +210,7 @@ struct ReviewView: View {
                     }
                     if session.showsGeneralComment {
                         Rectangle().fill(line).frame(height: 1)
-                        GeneralCommentField(text: $session.generalComment,
-                                            label: session.interaction == nil ? "Comentário geral da revisão" : "Comentário geral")
+                        generalCommentField
                     }
                 }
                 .frame(width: 322)
@@ -190,6 +218,13 @@ struct ReviewView: View {
                 .background(sidebar)
             }
         }
+    }
+
+    private var generalCommentField: some View {
+        let label = session.interaction == nil ? "Comentário geral da revisão" : "Comentário geral"
+        let send: (() -> Void)? = session.liveDirectory == nil ? nil : { session.sendGeneralComment() }
+        return GeneralCommentField(text: $session.generalComment, label: label,
+                                   send: send, canSend: session.canSendGeneralComment)
     }
 
     private func actionButtons(_ actions: [ReviewInteraction.Action]) -> some View {
@@ -273,6 +308,8 @@ private struct InteractionFields: View {
 private struct GeneralCommentField: View {
     @Binding var text: String
     var label = "Comentário geral da revisão"
+    var send: (() -> Void)?
+    var canSend = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -287,6 +324,11 @@ private struct GeneralCommentField: View {
                 .background(.white, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
                 .accessibilityLabel("\(label), opcional")
+            if let send {
+                Button("Enviar à IA", action: send)
+                    .buttonStyle(ReviewButtonStyle())
+                    .disabled(!canSend)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -553,26 +595,28 @@ private struct FileTreeRow: View {
 
 private struct CommentSidebar: View {
     @Bindable var file: ReviewFile
+    let live: Bool
 
     var body: some View {
+        let count = file.entries.count + file.sentEntries.count
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 9) {
                 Text("Comentários").font(.system(size: 17, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("\(file.entries.count)")
+                Text("\(count)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(muted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(.white.opacity(0.55), in: Capsule())
-                    .accessibilityLabel("\(file.entries.count) comentários")
+                    .accessibilityLabel("\(count) comentários")
                 Spacer()
             }
             .padding(.horizontal, 19)
             .frame(height: 59)
             Rectangle().fill(line).frame(height: 1)
 
-            if file.entries.isEmpty && file.draft == nil {
+            if count == 0 && file.draft == nil {
                 Spacer()
                 VStack(spacing: 11) {
                     Image(systemName: "text.bubble")
@@ -598,7 +642,8 @@ private struct CommentSidebar: View {
                         if let draft = file.draft {
                             CommentComposer(
                                 draft: draft, text: $file.draftText,
-                                canSave: file.canSaveDraft, save: file.commitDraft, cancel: file.cancelDraft
+                                canSave: file.canSaveDraft, saveTitle: live ? "Enviar à IA" : "Salvar",
+                                save: file.commitDraft, cancel: file.cancelDraft
                             )
                         }
                         ForEach(file.entries) { entry in
@@ -608,6 +653,18 @@ private struct CommentSidebar: View {
                                 remove: { file.remove(entry) }
                             )
                             .disabled(file.draft != nil)
+                        }
+                        ForEach(file.sentEntries.reversed()) { entry in
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label("Enviado à IA", systemImage: "paperplane")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(muted)
+                                TargetPreview(targets: entry.comment.targets)
+                                Text(entry.comment.body).font(.system(size: 13))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(11)
+                            .background(paper, in: RoundedRectangle(cornerRadius: 9))
                         }
                     }
                     .padding(14)
@@ -632,6 +689,7 @@ private struct CommentComposer: View {
     let draft: ReviewFile.Draft
     @Binding var text: String
     let canSave: Bool
+    let saveTitle: String
     let save: () -> Void
     let cancel: () -> Void
     @FocusState private var focused: Bool
@@ -654,7 +712,7 @@ private struct CommentComposer: View {
                 Spacer()
                 Button("Cancelar", action: cancel)
                     .buttonStyle(ReviewButtonStyle())
-                Button("Salvar", action: save)
+                Button(saveTitle, action: save)
                     .buttonStyle(ReviewButtonStyle(fill: accent))
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canSave)

@@ -38,6 +38,19 @@ cli="/Applications/Markdown Review.app/Contents/MacOS/markdown-review"
 
 Passe todos os arquivos na mesma chamada e mantenha o processo aberto até o fim da revisão. A árvore **Arquivos** permite alternar entre documentos sem perder comentários ou rascunhos. A decisão vale para o conjunto.
 
+### Revisão ao vivo com a IA
+
+Peça ao agente **“Abra plano.md em revisão ao vivo e aplique meus comentários conforme eu enviar.”** No documento, use **Enviar à IA** para enviar o comentário salvo junto com o trecho e a versão que você está vendo. O agente atualiza o arquivo e publica a nova versão na janela aberta. Você pode comentar novamente ou aprovar o resultado.
+
+Use **Congelar** para guardar novos comentários e pausar a atualização do documento. **Retomar** volta a mostrar as versões recebidas e envia os comentários pontuais guardados. Um pedido já enviado pode continuar em andamento durante a pausa. Se você concluir com comentários guardados e nenhum pedido em andamento, eles acompanham o resultado final.
+
+```sh
+markdown-review --live -- plano.md docs/requisitos.md
+markdown-review --live-update "$sessao" "$id_feedback" --message "Atualizei os requisitos."
+```
+
+O agente lê cada linha JSON da primeira chamada enquanto a janela estiver aberta. O evento `ready` traz `session`. Cada evento `feedback` traz `feedback.id`, os arquivos com `source` e `comments`, e `generalComment` quando enviado. O agente usa o caminho e o SHA-256 para interpretar o trecho na versão certa, edita o Markdown e chama `--live-update` com o ID daquele feedback. A interface recebe um retorno por vez. O evento `result` contém a decisão final em `review` e encerra a execução. A revisão ao vivo exige arquivos Markdown locais e um agente autorizado a editá-los.
+
 ### Arquivos de referência
 
 Links como `[ver código](Sources/Review.swift#L12-L18)` e caminhos como `Sources/Review.swift:12` abrem arquivos de texto locais na própria janela. A árvore inclui os arquivos encontrados. O app exibe código com numeração de linhas e destaca o intervalo quando o caminho o indica. Arquivos Markdown também abrem com a formatação original.
