@@ -10,6 +10,9 @@ struct DocumentCanvas: NSViewRepresentable {
     let jumpRequest: Int
     let location: SourceReference?
     var reader: ReaderActions? = nil
+    var search = SessionSearch.CanvasState.empty
+    var searchRequest: SessionSearch.IndexRequest?
+    var receiveSearchIndex: (([[String]]?, UUID) -> Void)?
     let openReference: (SourceReference) -> Void
 
     struct ReaderActions {
@@ -34,6 +37,10 @@ struct DocumentCanvas: NSViewRepresentable {
         return sources.count == names.count ? sources.joined(separator: "\n") : nil
     }()
 
+    private static let searchScript = resource("document-search", withExtension: "js").flatMap {
+        try? String(contentsOf: $0, encoding: .utf8)
+    }
+
     private static func resource(_ name: String, withExtension ext: String) -> URL? {
         Bundle.main.url(forResource: name, withExtension: ext)
             ?? Bundle.module.url(forResource: name, withExtension: ext)
@@ -57,6 +64,12 @@ struct DocumentCanvas: NSViewRepresentable {
                 in: .world(name: "Syntax Highlighting")
             ))
         }
+        if receiveSearchIndex != nil, let script = Self.searchScript {
+            configuration.userContentController.addUserScript(WKUserScript(
+                source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
+                in: .world(name: "Document Search")
+            ))
+        }
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: "fileReferences")
         if reader != nil {
@@ -70,6 +83,12 @@ struct DocumentCanvas: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.underPageBackgroundColor = NSColor(red: 252 / 255, green: 251 / 255, blue: 248 / 255, alpha: 1)
         webView.allowsLinkPreview = false
+        if receiveSearchIndex != nil {
+            file.focusDocument = { [weak webView] in
+                guard let webView else { return }
+                webView.window?.makeFirstResponder(webView)
+            }
+        }
         if !file.document.sections.isEmpty {
             file.jumpToSection = { [weak webView, weak coordinator = context.coordinator] id in
                 guard let webView else { return }
@@ -101,9 +120,11 @@ struct DocumentCanvas: NSViewRepresentable {
         context.coordinator.updateReader(reader, in: webView)
         context.coordinator.update(saved: saved, active: active, jumpRequest: jumpRequest,
                                    location: location, in: webView)
+        context.coordinator.updateSearch(search, request: searchRequest, receive: receiveSearchIndex, in: webView)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.stopSearch()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "anchors")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "fileReferences")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerLinks")
@@ -120,6 +141,12 @@ struct DocumentCanvas: NSViewRepresentable {
         private var pendingSection: String?
         private var ready = false
         private var reader: ReaderActions?
+        private var searchState = SessionSearch.CanvasState.empty
+        private var searchRequest: SessionSearch.IndexRequest?
+        private var receiveSearchIndex: (([[String]]?, UUID) -> Void)?
+        private var startedSearchRequest: UUID?
+        private var searchPaintSequence = 0
+        private static let searchWorld = WKContentWorld.world(name: "Document Search")
 
         init(file: ReviewFile, reader: ReaderActions?, openReference: @escaping (SourceReference) -> Void) {
             self.file = file
@@ -157,6 +184,8 @@ struct DocumentCanvas: NSViewRepresentable {
                 pendingSection = nil
                 showSection(id, in: webView)
             }
+            paintSearch(in: webView, jump: searchState.reveal != nil)
+            collectSearchIndex(in: webView)
         }
 
         func updateReader(_ newReader: ReaderActions?, in webView: WKWebView) {
@@ -206,6 +235,52 @@ struct DocumentCanvas: NSViewRepresentable {
             } else if locationChanged || (jump && location != nil) {
                 showLocation(location, in: webView, jump: jump && location != nil)
             }
+        }
+
+        func updateSearch(_ state: SessionSearch.CanvasState, request: SessionSearch.IndexRequest?,
+                          receive: (([[String]]?, UUID) -> Void)?, in webView: WKWebView) {
+            searchRequest = request
+            receiveSearchIndex = receive
+            if searchState != state {
+                let jump = state.reveal != nil && state.reveal != searchState.reveal
+                searchState = state
+                paintSearch(in: webView, jump: jump)
+            }
+            collectSearchIndex(in: webView)
+        }
+
+        private func collectSearchIndex(in webView: WKWebView) {
+            guard ready, let request = searchRequest, let receive = receiveSearchIndex,
+                  startedSearchRequest != request.id else { return }
+            startedSearchRequest = request.id
+            webView.callAsyncJavaScript(
+                "return window.indexReviewDocuments(documents)",
+                arguments: ["documents": request.documents],
+                in: nil, in: Self.searchWorld
+            ) { [weak self] result in
+                guard self?.searchRequest?.id == request.id else { return }
+                receive((try? result.get()) as? [[String]], request.id)
+            }
+        }
+
+        func stopSearch() {
+            searchRequest = nil
+            receiveSearchIndex = nil
+        }
+
+        private func paintSearch(in webView: WKWebView, jump: Bool) {
+            guard ready, receiveSearchIndex != nil, let data = try? JSONEncoder().encode(searchState.matches)
+            else { return }
+            searchPaintSequence += 1
+            webView.callAsyncJavaScript(
+                "window.paintReviewSearch(JSON.parse(matches), active, jump, sequence)",
+                arguments: [
+                    "matches": String(decoding: data, as: UTF8.self),
+                    "active": searchState.active.map { $0 as Any } ?? NSNull(),
+                    "jump": jump,
+                    "sequence": searchPaintSequence
+                ], in: nil, in: Self.searchWorld, completionHandler: nil
+            )
         }
 
         private func showLocation(_ location: SourceReference?, in webView: WKWebView, jump: Bool) {
