@@ -90,6 +90,8 @@
   ::highlight(review-active) { background: #f7c2ad; color: #30241d; }
   ::highlight(review-search) { background: #ffe0b0; color: #30241d; }
   ::highlight(review-search-active) { background: #ffb668; color: #30241d; }
+  [data-search-repaint="0"] { text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+  [data-search-repaint="1"] { text-shadow: 0 0 0 rgba(0, 0, 1, 0); }
   .search-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
   .search-overlay > span { position: absolute; background: rgba(255, 178, 80, 0.32); }
   .search-overlay > .current { background: rgba(255, 152, 39, 0.50); }

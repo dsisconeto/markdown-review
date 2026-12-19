@@ -19,7 +19,7 @@
     let space;
 
     function finishRun() {
-      if (text) runs.push({ text, pieces });
+      if (text) runs.push({ text, pieces, block });
       text = '';
       pieces = [];
       space = undefined;
@@ -95,6 +95,7 @@
   const supportsHighlights = Boolean(window.Highlight && CSS.highlights);
   let sequence = 0;
   let canvasRuns;
+  let paintedBlocks = new Set();
   let fallback = [];
   let overlay;
   let scheduled = false;
@@ -162,15 +163,15 @@
       const run = canvasRuns[match.block];
       if (!run) return [];
       const range = rangeFor(run, match);
-      return range ? [{ range, current: index === active }] : [];
+      return range ? [{ range, block: run.block, current: index === active }] : [];
     });
     const current = ranges.find(item => item.current)?.range;
     if (supportsHighlights) {
       CSS.highlights.delete('review-search');
       CSS.highlights.delete('review-search-active');
-      if (ranges.length) {
-        const others = new Highlight();
-        for (const { range, current } of ranges) if (!current) others.add(range);
+      const others = new Highlight();
+      for (const { range, current } of ranges) if (!current) others.add(range);
+      if (others.size) {
         others.priority = 1;
         CSS.highlights.set('review-search', others);
       }
@@ -179,6 +180,12 @@
         highlight.priority = 2;
         CSS.highlights.set('review-search-active', highlight);
       }
+      // WebKit can keep stale Custom Highlight pixels painted after delete/set until the
+      // previously highlighted blocks receive a repaint-level style invalidation.
+      for (const block of paintedBlocks) {
+        block.dataset.searchRepaint = block.dataset.searchRepaint === '1' ? '0' : '1';
+      }
+      paintedBlocks = new Set(ranges.map(item => item.block));
     } else {
       fallback = ranges;
       if (ranges.length && !overlay) {
