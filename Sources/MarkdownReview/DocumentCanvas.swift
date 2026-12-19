@@ -99,11 +99,8 @@ struct DocumentCanvas: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.updateReader(reader, in: webView)
-        let readerLocation: SourceReference?
-        if let reader, case .lines(let reference) = reader.request.destination { readerLocation = reference }
-        else { readerLocation = nil }
         context.coordinator.update(saved: saved, active: active, jumpRequest: jumpRequest,
-                                   location: readerLocation ?? location, in: webView)
+                                   location: location, in: webView)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -154,8 +151,8 @@ struct DocumentCanvas: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
             paint(in: webView, jump: false)
-            showLocation(in: webView, jump: location != nil)
-            restoreReader(in: webView)
+            if reader != nil { restoreReader(in: webView) }
+            else { showLocation(location, in: webView, jump: location != nil) }
             if let id = pendingSection {
                 pendingSection = nil
                 showSection(id, in: webView)
@@ -172,13 +169,14 @@ struct DocumentCanvas: NSViewRepresentable {
             guard ready, let reader else { return }
             switch reader.request.destination {
             case .offset(let offset):
+                showLocation(nil, in: webView, jump: false)
                 webView.callAsyncJavaScript("window.scrollTo(0, offset)", arguments: ["offset": offset],
                                             in: nil, in: .page, completionHandler: nil)
             case .section(let id):
+                showLocation(nil, in: webView, jump: false)
                 showSection(id, in: webView)
             case .lines(let reference):
-                location = reference
-                showLocation(in: webView, jump: true)
+                showLocation(reference, in: webView, jump: true)
             }
         }
 
@@ -203,10 +201,14 @@ struct DocumentCanvas: NSViewRepresentable {
             self.jumpRequest = jumpRequest
             self.location = location
             paint(in: webView, jump: jump)
-            if locationChanged || (jump && location != nil) { showLocation(in: webView, jump: jump && location != nil) }
+            if reader != nil {
+                if jump && !active.isEmpty { showLocation(nil, in: webView, jump: false) }
+            } else if locationChanged || (jump && location != nil) {
+                showLocation(location, in: webView, jump: jump && location != nil)
+            }
         }
 
-        private func showLocation(in webView: WKWebView, jump: Bool) {
+        private func showLocation(_ location: SourceReference?, in webView: WKWebView, jump: Bool) {
             guard ready else { return }
             webView.callAsyncJavaScript(
                 "window.showSourceLocation(first, last, jump)",

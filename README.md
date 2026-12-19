@@ -22,6 +22,8 @@ Peça a um agente com acesso ao Terminal do Mac que abra a revisão. Por exemplo
 
 O documento fica em modo de leitura. O agente recebe a decisão e pode editar o arquivo conforme suas instruções. Para revisar arquivos sem agente e exportar o resultado em JSON, escolha **Arquivo → Revisar arquivos…**.
 
+Use **Comentário geral da revisão** para enviar uma observação sobre o conjunto de arquivos. O campo é opcional e o JSON devolve seu conteúdo em `generalComment`.
+
 ## Ler arquivos e cursos no Mac
 
 Use **Arquivo → Abrir…** (⌘O) para abrir um ou mais Markdown ou escolher a pasta de um curso. A árvore da pasta mostra os módulos em ordem natural e abre primeiro o `README.md`, o `index.md` ou a primeira aula disponível. O sumário acompanha a aula ativa. Use **Voltar** e **Avançar** para retomar a aula e a posição de leitura ao seguir links.
@@ -29,8 +31,6 @@ Use **Arquivo → Abrir…** (⌘O) para abrir um ou mais Markdown ou escolher a
 No Finder, clique em um arquivo `.md`, `.markdown` ou `.mdown` com o botão direito e use **Abrir com → Markdown Review**. Para tornar o app padrão daquela extensão, selecione o arquivo, pressione ⌘I, escolha **Markdown Review** em **Abrir com** e clique em **Alterar Tudo…**. Repita para as outras extensões que quiser alterar.
 
 O botão **Comentários** abre o painel das suas anotações. Selecione texto e use **Comentar seleção**, ou use o **+** ao lado de um bloco. O primeiro salvamento cria `.markdown-review.json` na raiz do curso ou na pasta do arquivo aberto individualmente. Reabra a mesma raiz para voltar às anotações do curso. Se compartilhar ou versionar a pasta, esse JSON pode expor as anotações. Os arquivos originais ficam intactos, e as sessões de revisão manual ou pela CLI guardam seus comentários separadamente.
-
-Use **Comentário geral da revisão** para enviar uma observação sobre o conjunto de arquivos. O campo é opcional e o JSON devolve seu conteúdo em `generalComment`.
 
 ## Integração com agentes
 

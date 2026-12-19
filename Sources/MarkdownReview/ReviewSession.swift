@@ -90,6 +90,10 @@ final class ReviewFile {
         return draft?.anchors ?? entries.first { $0.id == selectedID }?.anchors ?? []
     }
     var canSaveDraft: Bool { !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var hasDraftChanges: Bool {
+        guard let draft else { return false }
+        return draftText != (draft.existing?.comment.body ?? "")
+    }
 
     func show(_ finding: FindingReview) {
         sourceLocation = nil

@@ -77,6 +77,19 @@ final class LocalMarkdownTests: XCTestCase {
             return XCTFail("A symbolic link must not be treated as internal")
         }
         XCTAssertEqual(target, outside)
+        for location in ["../Privado.md:2-4", "../../privado.md#L2-L4"] {
+            guard case .outside(let external, let fragment) = try library.resolve(location, from: source) else {
+                return XCTFail("Expected explicit confirmation for the external range")
+            }
+            XCTAssertEqual(external, outside)
+            XCTAssertEqual(fragment, "L2-L4")
+            guard let fragment,
+                  case .document(let reopened, nil, 2?, 4?) = try LocalMarkdown(files: [external])
+                    .resolve("#" + fragment, from: external) else {
+                return XCTFail("Expected to reopen the external Markdown at lines 2–4")
+            }
+            XCTAssertEqual(reopened, outside)
+        }
         guard case .outside = try library.resolve("../../privado.md", from: source) else {
             return XCTFail("Expected explicit confirmation for an external page")
         }

@@ -234,10 +234,16 @@ final class LocalReader {
     }
 
     func approveClosing() -> Bool {
-        let pending = files.values.filter(\.canSaveDraft)
+        let pending = files.values.filter(\.hasDraftChanges)
         guard !pending.isEmpty else { return true }
         let alert = NSAlert()
         alert.messageText = "Fechar com comentários em edição?"
+        if pending.contains(where: { !$0.canSaveDraft }) {
+            alert.informativeText = "Há um comentário sem texto. Volte à edição para preencher o comentário ou descarte as edições."
+            alert.addButton(withTitle: "Voltar").keyEquivalent = "\u{1B}"
+            alert.addButton(withTitle: "Descartar e fechar").hasDestructiveAction = true
+            return alert.runModal() == .alertSecondButtonReturn
+        }
         alert.informativeText = "Salve os comentários pendentes antes de fechar ou descarte as edições."
         alert.addButton(withTitle: "Salvar e fechar")
         alert.addButton(withTitle: "Descartar e fechar").hasDestructiveAction = true

@@ -97,12 +97,19 @@ public struct LocalMarkdown {
             : file.deletingLastPathComponent().appendingPathComponent(path)
         let resolved = Self.canonical(candidate)
         let boundary = boundary(for: file)
+        let externalFragment: String?
+        if isLocalLine, let line {
+            let end = reference?.lastLine.map { "-L\($0)" } ?? ""
+            externalFragment = "L\(line)\(end)"
+        } else {
+            externalFragment = fragment
+        }
         if !Self.contains(resolved, in: boundary) {
-            return .outside(resolved, fragment: fragment ?? line.map { "L\($0)" })
+            return .outside(resolved, fragment: externalFragment)
         }
         let target = try localFile(at: resolved)
         if !Self.contains(target, in: boundary) {
-            return .outside(target, fragment: fragment ?? line.map { "L\($0)" })
+            return .outside(target, fragment: externalFragment)
         }
         return .document(target, section: isLocalLine ? nil : fragment,
                          firstLine: isLocalLine ? line : nil, lastLine: isLocalLine ? reference?.lastLine : nil)
