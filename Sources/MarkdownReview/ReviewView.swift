@@ -11,6 +11,18 @@ private let accent = Color(red: 0.63, green: 0.23, blue: 0.15)
 private let approval = Color(red: 0.13, green: 0.40, blue: 0.26)
 private let wash = Color(red: 0.974, green: 0.909, blue: 0.874)
 
+enum ReviewHeaderLayout {
+    static func showsWidthButtonTitle(
+        headerWidth: CGFloat,
+        hasLiveControls: Bool,
+        hasReviewActions: Bool
+    ) -> Bool {
+        guard headerWidth > 0 else { return true }
+        let minimumWidth: CGFloat = (hasReviewActions ? 720 : 500) + (hasLiveControls ? 110 : 0)
+        return headerWidth >= minimumWidth
+    }
+}
+
 struct ReviewView: View {
     @Bindable var session: ReviewSession
     let open: () -> Void
@@ -18,6 +30,7 @@ struct ReviewView: View {
     let submit: (ReviewInteraction.Action) -> Void
     @State private var showFields = true
     @State private var instructionsHeight: CGFloat = 18
+    @State private var headerWidth: CGFloat = 0
 
     var body: some View {
         let file = session.activeFile
@@ -55,6 +68,25 @@ struct ReviewView: View {
                 .accessibilityLabel("Buscar texto")
                 .help("Buscar texto (⌘F)")
                 .disabled(file == nil)
+                if session.showsMarkdownWidthToggle {
+                    let showsWidthTitle = ReviewHeaderLayout.showsWidthButtonTitle(
+                        headerWidth: headerWidth,
+                        hasLiveControls: session.liveDirectory != nil,
+                        hasReviewActions: session.interaction == nil
+                    )
+                    Button(action: session.toggleMarkdownWidth) {
+                        if showsWidthTitle {
+                            Label(session.markdownWidth.nextActionTitle,
+                                  systemImage: session.markdownWidth.nextActionSymbol)
+                                .fixedSize(horizontal: true, vertical: false)
+                        } else {
+                            Image(systemName: session.markdownWidth.nextActionSymbol)
+                        }
+                    }
+                    .buttonStyle(ReviewButtonStyle())
+                    .accessibilityLabel(session.markdownWidth.nextActionTitle)
+                    .help(session.markdownWidth.nextActionTitle)
+                }
                 if session.interaction == nil {
                     Button("Abrir…", systemImage: "folder", action: open)
                         .buttonStyle(ReviewButtonStyle())
@@ -71,6 +103,11 @@ struct ReviewView: View {
             .padding(.horizontal, 21)
             .frame(height: 61)
             .background(paper)
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.size.width
+            } action: { width in
+                headerWidth = width
+            }
             Rectangle().fill(line).frame(height: 1)
 
             if file != nil && session.search.isOpen {
@@ -244,6 +281,7 @@ struct ReviewView: View {
             DocumentCanvas(
                 file: file, commentsEnabled: session.allowsInlineComments(file), saved: file.allAnchors,
                 active: file.activeAnchors, jumpRequest: file.jumpRequest, location: file.sourceLocation,
+                widthMode: session.effectiveMarkdownWidth(for: file),
                 search: session.search.canvas(for: file), searchRequest: session.search.indexRequest,
                 receiveSearchIndex: { blocks, requestID in
                     session.receiveSearchIndex(blocks, requestID: requestID, from: file, revision: revision)
