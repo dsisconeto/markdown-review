@@ -36,7 +36,7 @@ Organize o documento para que a pessoa consiga decidir o que será entregue.
 
 1. Dê um título que descreva o resultado. Explique o problema e o impacto. Inclua a reprodução para bugs ou o fluxo atual para melhorias.
 2. Descreva o comportamento proposto no Mac, o escopo incluído e as exclusões. Registre decisões, dependências confirmadas e riscos que mudem a experiência ou a compatibilidade.
-3. Escreva critérios de aceite com estado inicial, ação e resultado observável. Inclua o caminho principal e a regressão mais relevante. Indique como verificar cada um, por exemplo com `rtk proxy swift test` para regras cobertas, uma sessão da CLI para o JSON ou uma interação real na janela para comportamento visual. Diferencie testes propostos dos já realizados.
+3. Escreva critérios de aceite com estado inicial, ação e resultado observável. Inclua o caminho principal e a regressão mais relevante. Indique como verificar cada um, por exemplo com `rtk proxy swift test` para regras cobertas, uma sessão da CLI para o JSON ou uma interação real na janela para comportamento visual. Diferencie testes propostos dos já realizados. Inclua verificações manuais de VoiceOver, navegação e acionamento por teclado, e nomes acessíveis de controles somente se o usuário pedir esses testes.
 
 Confira se o plano resolve o relato original e se cada critério pode ser verificado. Por exemplo, se a mudança envolve trocar de arquivo com um comentário pendente, detalhe o que permanece visível ao voltar e a qual arquivo o comentário pertence no JSON final.
 
