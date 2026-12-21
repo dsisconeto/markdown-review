@@ -98,13 +98,21 @@ final class PullRequestSession: ObservableObject {
         var head: String?
         var importedOrigins: Set<String>?
         var importedSummaries: Set<String>?
+        var transferredDrafts: [PullRequestDraft]?
+        var transferredSummaries: [String]?
     }
 
-    struct DraftRecovery: Identifiable {
+    struct DraftRecovery: Identifiable, Equatable {
         let id: String
-        let base: String?
         let drafts: [PullRequestDraft]
         let summary: String?
+        let uncertain: Bool
+    }
+
+    private struct DraftSnapshot {
+        let head: String
+        let modified: Date
+        let annotation: Annotation
     }
 
     struct Selection: Equatable {
@@ -278,12 +286,27 @@ final class PullRequestSession: ObservableObject {
             guard let file = try draftURL(), let bytes = try PullRequestDraftStore.read(at: file) else { return }
             annotation = try JSONDecoder().decode(Annotation.self, from: bytes)
             persisted = bytes
+            let head = file.deletingPathExtension().lastPathComponent
+            let transfer = transferReceipts(for: head, snapshots: draftSnapshots(nextTo: file))
+            let consumed = annotation.drafts.filter { transfer.includes($0) }
+            if !consumed.isEmpty {
+                annotation.transferredDrafts = (annotation.transferredDrafts ?? []) + consumed
+                annotation.drafts.removeAll { transfer.includes($0) }
+                if !annotation.drafts.contains(where: { $0.id == annotation.editing }) { annotation.editing = nil }
+            }
+            let consumedSummary = !annotation.summary.isEmpty && transfer.includes(summary: annotation.summary)
+            if consumedSummary {
+                annotation.transferredSummaries = (annotation.transferredSummaries ?? []) + [annotation.summary]
+                annotation.summary = ""
+            }
+            var shouldSave = !consumed.isEmpty || consumedSummary
             if let loaded, annotation.base != loaded.metadata.base.sha || (annotation.head != nil && annotation.head != loaded.metadata.head.sha) {
                 annotation.drafts = annotation.drafts.map { reconcile($0, in: loaded) }
                 warning = "A base do rascunho precisa ser conferida. Comentários com linhas diferentes vão para o comentário geral."
-                save()
+                shouldSave = true
             }
-            if annotation.sendStarted == true {
+            if shouldSave { save() }
+            if annotation.sendStarted == true && hasDrafts {
                 warning = "Confira no GitHub se o último envio foi recebido antes de tentar novamente."
             }
         } catch {
@@ -292,56 +315,68 @@ final class PullRequestSession: ObservableObject {
         }
     }
 
-    private func findRecoveries() {
-        recoveries = []
-        guard let target = try? draftURL() else { return }
+    private func draftSnapshots(nextTo target: URL) -> [DraftSnapshot] {
         let directory = target.deletingLastPathComponent()
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
-                                                                        includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
-        let snapshots = files.compactMap { file -> (String, Date, Annotation)? in
+                                                                        includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
+        return files.compactMap { file in
             let head = file.deletingPathExtension().lastPathComponent
             guard file.pathExtension == "json", head.count == 40,
                   head.allSatisfy({ $0.isASCII && $0.isHexDigit }),
                   let data = try? PullRequestDraftStore.read(at: file),
                   let snapshot = try? JSONDecoder().decode(Annotation.self, from: data) else { return nil }
             let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return (head, modified, snapshot)
-        }
-        let importedDrafts = Set(snapshots.flatMap { Array($0.2.importedOrigins ?? []) })
-        let importedSummaries = Set(snapshots.flatMap { Array($0.2.importedSummaries ?? []) })
-        recoveries = snapshots.sorted { $0.1 > $1.1 }.compactMap { head, _, source in
-            guard head != target.deletingPathExtension().lastPathComponent, source.sendStarted != true else { return nil }
-            let drafts = source.drafts.filter {
-                !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !importedDrafts.contains(origin(head, $0.id))
-            }
-            let summary = !source.summary.isEmpty && !importedSummaries.contains(head) ? source.summary : nil
-            guard !drafts.isEmpty || summary != nil else { return nil }
-            return DraftRecovery(id: head, base: source.base, drafts: drafts, summary: summary)
+            return DraftSnapshot(head: head, modified: modified, annotation: snapshot)
         }
     }
 
-    private func origin(_ head: String, _ draft: UUID) -> String { head + ":" + draft.uuidString }
+    private func transferReceipts(for head: String, snapshots: [DraftSnapshot]) -> PullRequestDraftTransfer {
+        PullRequestDraftTransfer(origin: head,
+                                 commentReceipts: Set(snapshots.flatMap { Array($0.annotation.importedOrigins ?? []) }),
+                                 summaryReceipts: Set(snapshots.flatMap { Array($0.annotation.importedSummaries ?? []) }))
+    }
 
-    func recover(_ source: DraftRecovery) {
-        guard let loaded, !sending, !loading, !draftReadFailed,
-              let current = recoveries.first(where: { $0.id == source.id }) else { return }
+    private func findRecoveries() {
+        recoveries = []
+        guard let target = try? draftURL() else { return }
+        let snapshots = draftSnapshots(nextTo: target)
+        recoveries = snapshots.sorted { $0.modified > $1.modified }.compactMap { snapshot in
+            let head = snapshot.head
+            let source = snapshot.annotation
+            guard head != target.deletingPathExtension().lastPathComponent else { return nil }
+            let transfer = transferReceipts(for: head, snapshots: snapshots)
+            let drafts = source.drafts.filter {
+                !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !transfer.includes($0)
+            }
+            let summary = !source.summary.isEmpty && !transfer.includes(summary: source.summary) ? source.summary : nil
+            guard !drafts.isEmpty || summary != nil else { return nil }
+            return DraftRecovery(id: head, drafts: drafts, summary: summary, uncertain: source.sendStarted == true)
+        }
+    }
+
+    func recover(_ source: DraftRecovery, confirmedUnsent: Bool = false) {
+        guard let loaded, !sending, !loading, !draftReadFailed else { return }
+        findRecoveries()
+        guard let current = recoveries.first(where: { $0.id == source.id }), current == source else {
+            warning = "O rascunho de origem mudou. Escolha novamente a versão para recuperar."
+            return
+        }
+        guard !current.uncertain || confirmedUnsent else { return }
         let before = annotation
         var origins = annotation.importedOrigins ?? []
-        for draft in current.drafts where origins.insert(origin(current.id, draft.id)).inserted {
-            if let index = annotation.drafts.firstIndex(where: { $0.id == draft.id }) {
-                if annotation.drafts[index].body != draft.body {
-                    var different = reconcile(draft, in: loaded)
-                    different.id = UUID()
-                    annotation.drafts.append(different)
-                }
-            } else {
-                annotation.drafts.append(reconcile(draft, in: loaded))
+        for draft in current.drafts where origins.insert(PullRequestDraftTransfer.comment(draft, from: current.id)).inserted {
+            var recovered = reconcile(draft, in: loaded)
+            if let existing = annotation.drafts.first(where: { $0.id == draft.id }) {
+                if existing == recovered { continue }
+                recovered.id = UUID()
             }
+            annotation.drafts.append(recovered)
         }
         annotation.importedOrigins = origins
         if let summary = current.summary {
             var summaries = annotation.importedSummaries ?? []
-            if summaries.insert(current.id).inserted, annotation.summary != summary {
+            if summaries.insert(PullRequestDraftTransfer.summary(summary, from: current.id)).inserted,
+               annotation.summary != summary {
                 if annotation.summary.isEmpty { annotation.summary = summary }
                 else { annotation.summary += "\n\n**Rascunho de \(current.id.prefix(12))**\n\n" + summary }
             }

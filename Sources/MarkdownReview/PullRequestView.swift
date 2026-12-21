@@ -27,8 +27,9 @@ struct PullRequestView: View {
                         Spacer()
                         Menu("Recuperar rascunhos…") {
                             ForEach(session.recoveries) { source in
-                                Button("Commit \(source.id.prefix(12)) · \(source.drafts.count) comentários") {
-                                    session.recover(source)
+                                let status = source.uncertain ? " · Envio a conferir" : ""
+                                Button("Commit \(source.id.prefix(12)) · \(source.drafts.count) comentários" + status) {
+                                    recover(source)
                                 }
                             }
                         }.disabled(session.sending || session.loading)
@@ -67,6 +68,27 @@ struct PullRequestView: View {
             }
             Button("OK", role: .cancel) { session.error = nil }
         } message: { Text(session.error ?? "") }
+    }
+
+    private func recover(_ source: PullRequestSession.DraftRecovery) {
+        guard source.uncertain else {
+            session.recover(source)
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Confira o envio do commit \(source.id.prefix(12))"
+        alert.informativeText = "O último envio deste rascunho ficou sem confirmação. Confira as revisões no GitHub. Recupere o rascunho somente se a revisão não tiver sido recebida."
+        alert.addButton(withTitle: "Abrir no GitHub")
+        alert.addButton(withTitle: "Conferi: não foi enviada")
+        alert.addButton(withTitle: "Cancelar")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if let url = URL(string: session.launch.link) { NSWorkspace.shared.open(url) }
+        case .alertSecondButtonReturn:
+            session.recover(source, confirmedUnsent: true)
+        default:
+            break
+        }
     }
 
     private var toolbar: some View {

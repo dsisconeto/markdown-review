@@ -86,6 +86,28 @@ struct PullRequestTests {
         #expect(original.reconciled(against: edited) == note)
     }
 
+    @Test func transferReceiptsIdentifyOnlyTheConsumedOriginAndContent() {
+        let a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        let note = PullRequestDraft(path: "file.go", start: 2, line: 3, side: .right, excerpt: "one\ntwo", body: "original")
+        let commentReceipt = PullRequestDraftTransfer.comment(note, from: a)
+        let summaryReceipt = PullRequestDraftTransfer.summary("resumo original", from: a)
+        let returningToOrigin = PullRequestDraftTransfer(origin: a, commentReceipts: [commentReceipt],
+                                                         summaryReceipts: [summaryReceipt])
+        #expect(returningToOrigin.includes(note))
+        #expect(returningToOrigin.includes(summary: "resumo original"))
+        var edited = note
+        edited.body = "alterado"
+        #expect(edited.id == note.id)
+        #expect(!returningToOrigin.includes(edited))
+        #expect(!returningToOrigin.includes(summary: "resumo original alterado"))
+        let onOtherHead = PullRequestDraftTransfer(origin: b, commentReceipts: [commentReceipt],
+                                                   summaryReceipts: [summaryReceipt])
+        #expect(!onOtherHead.includes(note))
+        #expect(!onOtherHead.includes(summary: "resumo original"))
+        #expect(PullRequestDraftTransfer.comment(note, from: a) == commentReceipt)
+    }
+
     @Test func buildsGitHubPendingAndPublishedPayloads() throws {
         let drafts = [
             PullRequestDraft(path: "main.go", start: 2, line: 3, side: .right, excerpt: "é", body: "ajuste"),

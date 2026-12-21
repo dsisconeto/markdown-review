@@ -60,7 +60,7 @@ function redraw() {
   content.replaceChildren();
   const fragment = document.createDocumentFragment();
   for (const row of model.rows.flatMap(linesFor)) {
-    if (row.kind === "hunk" || row.kind === "gap") {
+    if (row.kind === "hunk" || row.kind === "gap" || row.kind === "removal-anchor") {
       const bar = textElement("div", row.text, row.kind);
       if (row.kind === "gap") {
         const toggle = button(expanded.has(row.contextStart) ? "Recolher contexto" : row.text, row.text, () => {
@@ -74,6 +74,7 @@ function redraw() {
         bar.replaceChildren(toggle);
       }
       fragment.append(bar);
+      for (const thread of row.threads) fragment.append(textElement("div", thread, "thread"));
       continue;
     }
     const line = document.createElement("div");
@@ -106,7 +107,10 @@ function redraw() {
       clearTimeout(hoverTimer);
       if (event.buttons || !model.capabilities.includes("hover")) return;
       const target = position(event, row, code);
-      if (target.token) hoverTimer = setTimeout(() => post("hover", { ...target, passive: true }), 480);
+      const generation = model.generation;
+      if (target.token) hoverTimer = setTimeout(() => {
+        if (model.generation === generation) post("hover", { ...target, passive: true });
+      }, 480);
     });
     code.addEventListener("mouseleave", () => {
       clearTimeout(hoverTimer);
@@ -139,8 +143,14 @@ function render(incoming) {
   const y = scrollY;
   model = incoming;
   if (changed) {
+    clearTimeout(hoverTimer);
+    if (viewportFrame != null) cancelAnimationFrame(viewportFrame);
+    viewportFrame = undefined;
     expanded = new Set(model.expanded);
     selection = undefined;
+    drag = undefined;
+    menu.hidden = true;
+    menu.replaceChildren();
   }
   redraw();
   if (!changed) window.scrollTo(scrollX, y);
@@ -176,8 +186,9 @@ function saveViewport() {
 
 window.addEventListener("scroll", () => {
   if (viewportFrame != null) return;
+  const generation = model?.generation;
   viewportFrame = requestAnimationFrame(() => {
     viewportFrame = undefined;
-    saveViewport();
+    if (model?.generation === generation) saveViewport();
   });
 });

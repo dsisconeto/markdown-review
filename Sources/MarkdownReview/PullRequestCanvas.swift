@@ -137,7 +137,14 @@ struct PullRequestCanvas: NSViewRepresentable {
                                implementation: implementations[line]?.character,
                                direction: implementations[line]?.implementationDirection)
                 }
-                if rows.isEmpty, let message = session.fileError { rows = [Row(kind: "hunk", text: message)] }
+                if rows.isEmpty {
+                    let removed = leftThreads.keys.sorted().flatMap { leftThreads[$0] ?? [] }
+                    if !removed.isEmpty {
+                        rows = [Row(kind: "removal-anchor", text: "Comentários de linhas removidas", threads: removed)]
+                    } else if let message = session.fileError {
+                        rows = [Row(kind: "hunk", text: message)]
+                    }
+                }
             }
             let language = ReviewInput.language(for: cursor.path)
             let info = Document(generation: session.selectionJump, language: language, rows: rows, complete: cursor.diff ? lines : [],
