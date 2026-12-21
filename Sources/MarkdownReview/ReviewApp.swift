@@ -15,12 +15,13 @@ struct ReviewApp {
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSWindowDelegate {
     private var windows: [ObjectIdentifier: ReviewWindow] = [:]
     private var readers: [ObjectIdentifier: LocalReaderWindow] = [:]
     private var pullRequests: [String: PullRequestWindow] = [:]
     private var closingPullRequests: [UUID: Task<Void, Never>] = [:]
     private var welcome: NSWindow?
+    private var settings: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) { installMenu() }
 
@@ -369,17 +370,49 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .aqua)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: WelcomeView(open: { [weak self] in self?.chooseFile() },
-                                                                 openPullRequest: { [weak self] in self?.choosePullRequest() }))
+        window.titlebarAppearsTransparent = true
+        window.contentView = NSHostingView(rootView: WelcomeView(
+            open: { [weak self] in self?.chooseFile() },
+            openPullRequest: { [weak self] in self?.choosePullRequest() },
+            openSettings: { [weak self] in self?.showSettings() }
+        ))
         window.center()
         window.makeKeyAndOrderFront(nil)
         welcome = window
+    }
+
+    @objc private func showSettings() {
+        if let settings {
+            settings.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 410),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false
+        )
+        window.title = "Configurações"
+        window.appearance = NSAppearance(named: .aqua)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AgentSettingsView())
+        window.delegate = self
+        settings = window
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === settings {
+            settings = nil
+        }
     }
 
     private func installMenu() {
         let main = NSMenu()
         let app = NSMenu()
         app.addItem(withTitle: "Sobre Markdown Review", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        add(app, "Configurações…", #selector(showSettings), ",")
         app.addItem(.separator())
         app.addItem(withTitle: "Encerrar Markdown Review", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         attach(app, to: main, title: "Markdown Review")

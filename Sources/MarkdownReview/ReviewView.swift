@@ -921,6 +921,49 @@ private struct TargetPreview: View {
 struct WelcomeView: View {
     let open: () -> Void
     let openPullRequest: () -> Void
+    let openSettings: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            AppMark(size: 60)
+            Text("Markdown Review")
+                .font(.system(size: 28, design: .serif))
+
+            VStack(spacing: 9) {
+                Button(action: open) {
+                    Label("Abrir pasta ou arquivo…", systemImage: "folder")
+                        .frame(width: 210)
+                }
+                .buttonStyle(ReviewButtonStyle(fill: accent))
+
+                Button(action: openPullRequest) {
+                    Label("Revisar Pull Request…", systemImage: "arrow.triangle.pull")
+                        .frame(width: 210)
+                }
+                .buttonStyle(ReviewButtonStyle())
+            }
+            .padding(.top, 14)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+            Button(action: openSettings) {
+                Label("Configurações", systemImage: "gearshape")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(muted)
+            .help("Configurações")
+            .padding([.top, .trailing], 18)
+        }
+        .background(paper)
+        .foregroundStyle(ink)
+    }
+}
+
+struct AgentSettingsView: View {
     @State private var scope: SetupScope = .project
     @State private var copied = false
 
@@ -954,20 +997,6 @@ struct WelcomeView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                AppMark(size: 46)
-                Text("Markdown Review")
-                    .font(.system(size: 28, weight: .regular, design: .serif))
-                Spacer()
-                Button("Abrir…", systemImage: "folder", action: open)
-                    .buttonStyle(ReviewButtonStyle())
-            }
-
-            Button("Revisar Pull Request…", systemImage: "arrow.triangle.pull", action: openPullRequest)
-                .buttonStyle(ReviewButtonStyle())
-
-            Divider()
-
             VStack(alignment: .leading, spacing: 5) {
                 Text("Configurar um agente de IA")
                     .font(.system(size: 17, weight: .semibold))
@@ -999,7 +1028,7 @@ struct WelcomeView: View {
             HStack(spacing: 10) {
                 Spacer()
                 if copied {
-                    Label("Prompt copiado", systemImage: "checkmark")
+                    Label("Prompt copiado", systemImage: "checkmark.circle")
                         .font(.system(size: 12))
                         .foregroundStyle(approval)
                 }

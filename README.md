@@ -30,7 +30,7 @@ Para ler tabelas largas, imagens ou diagramas em documentos Markdown, use **Larg
 
 ## Ler arquivos e cursos no Mac
 
-Use **Arquivo → Abrir…** (⌘O) para abrir um ou mais Markdown ou escolher a pasta de um curso. A árvore da pasta mostra os módulos em ordem natural e abre primeiro o `README.md`, o `index.md` ou a primeira aula disponível. O sumário acompanha a aula ativa. Use **Voltar** e **Avançar** para retomar a aula e a posição de leitura ao seguir links.
+Use **Abrir pasta ou arquivo…** no início ou **Arquivo → Abrir…** (⌘O) para abrir um ou mais arquivos Markdown ou escolher a pasta de um curso. A árvore da pasta mostra os módulos em ordem natural e abre primeiro o `README.md`, o `index.md` ou a primeira aula disponível. O sumário acompanha a aula ativa. Use **Voltar** e **Avançar** para retomar a aula e a posição de leitura ao seguir links.
 
 No Finder, clique em um arquivo `.md`, `.markdown` ou `.mdown` com o botão direito e use **Abrir com → Markdown Review**. Para tornar o app padrão daquela extensão, selecione o arquivo, pressione ⌘I, escolha **Markdown Review** em **Abrir com** e clique em **Alterar Tudo…**. Repita para as outras extensões que quiser alterar.
 
@@ -60,6 +60,8 @@ Quando o servidor estiver pronto, use ⌘+clique para ir à definição e o menu
 A integração semântica usa JSON-RPC 2.0 sobre stdio em `ReviewCore`. Para adicionar um provedor, declare seu `LanguageServerSpec` em `LanguageServerRegistry` com a linguagem, extensões, marcadores, comando, ambiente e raízes de biblioteca autorizadas. A janela oferece os recursos que o servidor anuncia na inicialização.
 
 ## Integração com agentes
+
+Abra **Configurações** pela engrenagem no início ou pelo menu **Markdown Review → Configurações…** (⌘,) durante a leitura ou a revisão. Escolha **Neste projeto** ou **Globalmente**, use **Copiar prompt** e cole o texto no chat do seu agente.
 
 No Codex com a [skill markdown-review](Packaging/skills/markdown-review/SKILL.md) instalada e a CLI no `PATH`, peça **“Use markdown-review para eu revisar plano.md.”**
 
