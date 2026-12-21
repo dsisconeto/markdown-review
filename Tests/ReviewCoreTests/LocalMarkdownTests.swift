@@ -101,6 +101,24 @@ final class LocalMarkdownTests: XCTestCase {
         XCTAssertEqual(external.scheme, "https")
     }
 
+    func testRestrictedFileSelectionKeepsLinksToSelectedFilesInOtherFolders() throws {
+        let root = try sandbox()
+        let source = try file("A/Aula.md", in: root)
+        let destination = try file("B/Guia.md", in: root)
+        let other = try file("B/Privado.md", in: root)
+        let library = LocalMarkdown(files: [source, destination], restrictToAuthorizedFiles: true)
+
+        guard case .document(let url, let section, nil, nil) = try library.resolve("../B/Guia.md#aula", from: source) else {
+            return XCTFail("An explicitly selected file must stay in the same reader")
+        }
+        XCTAssertEqual(url, destination)
+        XCTAssertEqual(section, "aula")
+        XCTAssertEqual(try library.read(url).sections.map(\.slug), ["aula"])
+        XCTAssertFalse(library.permitsNotes)
+        XCTAssertThrowsError(try library.resolve("../B/Privado.md", from: source))
+        XCTAssertThrowsError(try library.read(other))
+    }
+
     func testLocalLinksOnlyRenderAsClickableInReader() throws {
         let root = try sandbox()
         let source = try file("Aula.md", in: root, text: "[Próxima](Outra.md#exercício)\n\n`Outra.md:2`")

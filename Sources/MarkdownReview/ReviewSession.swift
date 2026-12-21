@@ -208,7 +208,26 @@ final class ReviewSession {
     private(set) var allFiles: [ReviewFile]
     private(set) var tree: [ReviewTreeNode]
     let responseURL: URL?
-    let deliverAgentResult: ((ReviewResult?) -> Void)?
+    private var deliverAgentResult: ((ReviewResult?) -> Void)?
+    private(set) var agentInterruption: AgentInterruption?
+
+    enum AgentInterruption {
+        case disconnected, expired
+
+        var description: String {
+            switch self {
+            case .disconnected: "A integração MCP foi interrompida."
+            case .expired: "A sessão MCP expirou."
+            }
+        }
+    }
+
+    func interruptAgentReview(_ reason: AgentInterruption) {
+        guard deliverAgentResult != nil, !finished else { return }
+        deliverAgentResult = nil
+        agentInterruption = reason
+    }
+
     var deliversResult: Bool { responseURL != nil || deliverAgentResult != nil }
     let codeReview: Bool
     let interaction: ReviewInteraction?
@@ -394,6 +413,7 @@ final class ReviewSession {
     }
     var decisionTitle: String {
         if readingOnly { return "Concluir leitura" }
+        if agentInterruption != nil { return "Exportar JSON…" }
         if codeReview {
             if files.contains(where: { !$0.entries.isEmpty || $0.findings.contains { $0.decision == .dismissed } }) {
                 return "Concluir revisão"

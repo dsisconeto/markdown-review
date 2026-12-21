@@ -29,7 +29,7 @@ final class AgentIntegration {
         var expires: ContinuousClock.Instant
         var state: Status
         enum Status {
-            case pending(() -> Void), completed(Data), cancelled, interrupted, expired
+            case pending((ReviewSession.AgentInterruption) -> Void), completed(Data), cancelled, interrupted, expired
         }
     }
     private struct SnapshotIdentity: Encodable {
@@ -39,7 +39,7 @@ final class AgentIntegration {
     private var sessions: [UUID: Session] = [:]
     private var requests: [UUID: UUID] = [:]
     private var expiry: Task<Void, Never>?
-    var openReview: ((ReviewRequest, @escaping (ReviewResult?) -> Void) throws -> (() -> Void))?
+    var openReview: ((ReviewRequest, @escaping (ReviewResult?) -> Void) throws -> ((ReviewSession.AgentInterruption) -> Void))?
 
     func restore() {
         if UserDefaults.standard.bool(forKey: Self.enabledPreference) { setEnabled(true) }
@@ -73,16 +73,20 @@ final class AgentIntegration {
                     if ready {
                         self.state = .active
                     } else {
-                        self.stop()
-                        self.state = .unavailable
-                        self.error = "Não foi possível iniciar o MCP na porta \(Self.port). Libere a porta e tente novamente."
+                        self.fail("Não foi possível iniciar o MCP na porta \(Self.port). Libere a porta e tente novamente.")
                     }
                 }
             }
         } catch {
-            state = .unavailable
-            self.error = "Não foi possível acessar a credencial do MCP no Chaves. Tente novamente."
+            fail("Não foi possível acessar a credencial do MCP nas Chaves. Tente novamente.")
         }
+    }
+
+    private func fail(_ explanation: String) {
+        UserDefaults.standard.set(false, forKey: Self.enabledPreference)
+        stop()
+        state = .unavailable
+        error = explanation
     }
 
     func stop() {
@@ -90,9 +94,9 @@ final class AgentIntegration {
         listener?.stop()
         listener = nil
         for id in Array(sessions.keys) {
-            guard let session = sessions[id], case .pending(let close) = session.state else { continue }
+            guard let session = sessions[id], case .pending(let interrupt) = session.state else { continue }
             setStatus(id, .interrupted)
-            close()
+            interrupt(.disconnected)
         }
     }
 
@@ -124,7 +128,7 @@ final class AgentIntegration {
         }
         let request = try start.reviewRequest()
         let id = UUID()
-        let close = try openReview(request) { [weak self] review in
+        let interrupt = try openReview(request) { [weak self] review in
             guard let self, let session = sessions[id], case .pending = session.state else { return }
             if let review, let json = try? review.json() {
                 setStatus(id, .completed(json))
@@ -136,7 +140,7 @@ final class AgentIntegration {
         let snapshots = request.snapshots.map { SnapshotIdentity(source: $0.identity, mode: "review") }
             + request.readingFiles.map { SnapshotIdentity(source: $0.identity, mode: "reading") }
         sessions[id] = Session(snapshots: snapshots,
-                               expires: .now.advanced(by: Self.retention), state: .pending(close))
+                               expires: .now.advanced(by: Self.retention), state: .pending(interrupt))
         scheduleExpiry()
         return response(for: id)
     }
@@ -199,7 +203,7 @@ final class AgentIntegration {
             guard let session = sessions[id], session.expires <= now else { continue }
             sessions[id]?.state = .expired
             sessions[id]?.snapshots = []
-            if case .pending(let close) = session.state { close() }
+            if case .pending(let interrupt) = session.state { interrupt(.expired) }
         }
     }
 }

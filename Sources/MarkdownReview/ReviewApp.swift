@@ -39,7 +39,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             integration.openReview = { [weak self] request, deliverResult in
                 guard let self else { throw ReviewAppError("Markdown Review is unavailable.") }
                 let controller = try showReview(request, deliverAgentResult: deliverResult)
-                return { [weak controller] in controller?.window?.close() }
+                return { [weak controller] reason in controller?.session.interruptAgentReview(reason) }
             }
             integration.restore()
         }
@@ -221,7 +221,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 return pr.selecting != nil && pr.cursor?.external == nil
             }
             if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
-                return reader.activeFile?.commentSelection != nil
+                return reader.activeFile?.canCommentInDocument == true && reader.activeFile?.commentSelection != nil
             }
             guard let session, let file = session.activeFile else { return false }
             return session.allowsInlineComments(file)
@@ -243,7 +243,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         if let pr = (NSApp.keyWindow?.windowController as? PullRequestWindow)?.session {
             pr.createComment()
         } else if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
-            reader.activeFile?.commentSelection?()
+            if let file = reader.activeFile, file.canCommentInDocument { file.commentSelection?() }
         } else {
             (NSApp.keyWindow?.windowController as? ReviewWindow)?.session.activeFile?.commentSelection?()
         }
@@ -381,7 +381,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             open: { [weak self] in self?.chooseFile() },
             access: access,
             openOutside: { [weak self] url, fragment in
-                guard let self else { return }
+                guard !ReviewEdition.isStore, let self else { return }
                 do {
                     let file = try library.localFile(at: url)
                     self.showReader(LocalMarkdown(files: [file]), fragment: fragment)

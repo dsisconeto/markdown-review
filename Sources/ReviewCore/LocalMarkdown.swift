@@ -102,28 +102,29 @@ public struct LocalMarkdown {
             ? URL(fileURLWithPath: path)
             : file.deletingLastPathComponent().appendingPathComponent(path)
         let resolved = Self.canonical(candidate)
-        let boundary = boundary(for: file)
-        if requiresFolderAuthorization {
-            if let root {
-                guard Self.contains(resolved, in: root) else { throw Failure.folderAuthorizationRequired }
-            } else {
-                guard nodes.contains(where: { $0.url == resolved }) else { throw Failure.folderAuthorizationRequired }
-            }
-        }
-        let externalFragment: String?
-        if isLocalLine, let line {
-            let end = reference?.lastLine.map { "-L\($0)" } ?? ""
-            externalFragment = "L\(line)\(end)"
+        let target: URL
+        if !permitsNotes {
+            guard nodes.contains(where: { $0.url == resolved }) else { throw Failure.folderAuthorizationRequired }
+            guard Self.isMarkdownFile(resolved) else { throw Failure.destinationMissing }
+            target = resolved
         } else {
-            externalFragment = fragment
-        }
-        if !Self.contains(resolved, in: boundary) {
-            return .outside(resolved, fragment: externalFragment)
-        }
-        let target = try localFile(at: resolved)
-        if !Self.contains(target, in: boundary) {
-            if requiresFolderAuthorization { throw Failure.folderAuthorizationRequired }
-            return .outside(target, fragment: externalFragment)
+            let boundary = boundary(for: file)
+            let externalFragment: String?
+            if isLocalLine, let line {
+                let end = reference?.lastLine.map { "-L\($0)" } ?? ""
+                externalFragment = "L\(line)\(end)"
+            } else {
+                externalFragment = fragment
+            }
+            if !Self.contains(resolved, in: boundary) {
+                if requiresFolderAuthorization { throw Failure.folderAuthorizationRequired }
+                return .outside(resolved, fragment: externalFragment)
+            }
+            target = try localFile(at: resolved)
+            if !Self.contains(target, in: boundary) {
+                if requiresFolderAuthorization { throw Failure.folderAuthorizationRequired }
+                return .outside(target, fragment: externalFragment)
+            }
         }
         return .document(target, section: isLocalLine ? nil : fragment,
                          firstLine: isLocalLine ? line : nil, lastLine: isLocalLine ? reference?.lastLine : nil)

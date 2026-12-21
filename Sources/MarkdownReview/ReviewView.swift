@@ -92,7 +92,8 @@ struct ReviewView: View {
                         .buttonStyle(ReviewButtonStyle())
                     Button(
                         session.decisionTitle,
-                        systemImage: requestsChanges ? "arrow.uturn.backward" : "checkmark",
+                        systemImage: session.agentInterruption != nil && !session.readingOnly
+                            ? "square.and.arrow.up" : (requestsChanges ? "arrow.uturn.backward" : "checkmark"),
                         action: finish
                     )
                     .buttonStyle(ReviewButtonStyle(fill: requestsChanges ? accent : approval))
@@ -112,6 +113,22 @@ struct ReviewView: View {
 
             if file != nil && session.search.isOpen {
                 searchBar
+                Rectangle().fill(line).frame(height: 1)
+            }
+
+            if let interruption = session.agentInterruption {
+                HStack(spacing: 10) {
+                    Text(interruption.description).fontWeight(.semibold)
+                    if !session.readingOnly {
+                        Text("Você pode continuar revisando e exportar os comentários em JSON.")
+                    }
+                    Spacer()
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(accent)
+                .padding(.horizontal, 21)
+                .padding(.vertical, 8)
+                .background(sidebar)
                 Rectangle().fill(line).frame(height: 1)
             }
 
