@@ -8,9 +8,9 @@ struct PullRequestView: View {
     @State private var event: PullRequestReviewEvent = .comment
     @State private var pending = false
     @State private var hunk = 0
-    private let paper = Color(red: 0.985, green: 0.979, blue: 0.966)
-    private let panel = Color(red: 0.947, green: 0.935, blue: 0.904)
-    private let accent = Color(red: 0.61, green: 0.23, blue: 0.14)
+    private let paper = ReviewPalette.color(light: 0xfbfaf6, dark: 0x242220)
+    private let panel = ReviewPalette.color(light: 0xf1eee7, dark: 0x302d2a)
+    private let accent = ReviewPalette.color(light: 0x9c3b24, dark: 0xffa384)
 
     private enum Scope: Hashable { case pullRequest, project }
 

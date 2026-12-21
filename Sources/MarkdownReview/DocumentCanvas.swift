@@ -99,9 +99,8 @@ struct DocumentCanvas: NSViewRepresentable {
         if commentsEnabled {
             configuration.userContentController.add(context.coordinator, name: "anchors")
         }
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = ReviewWebView(configuration: configuration, lightBackground: 0xfcfbf8)
         webView.navigationDelegate = context.coordinator
-        webView.underPageBackgroundColor = NSColor(red: 252 / 255, green: 251 / 255, blue: 248 / 255, alpha: 1)
         webView.allowsLinkPreview = false
         if receiveSearchIndex != nil {
             file.focusDocument = { [weak webView] in

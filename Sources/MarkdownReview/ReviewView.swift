@@ -2,14 +2,14 @@ import AppKit
 import SwiftUI
 import ReviewCore
 
-private let ink = Color(red: 0.15, green: 0.14, blue: 0.12)
-private let muted = Color(red: 0.40, green: 0.37, blue: 0.32)
-private let line = Color(red: 0.90, green: 0.87, blue: 0.82)
-private let paper = Color(red: 0.988, green: 0.984, blue: 0.973)
-private let sidebar = Color(red: 0.961, green: 0.949, blue: 0.925)
-private let accent = Color(red: 0.63, green: 0.23, blue: 0.15)
-private let approval = Color(red: 0.13, green: 0.40, blue: 0.26)
-private let wash = Color(red: 0.974, green: 0.909, blue: 0.874)
+private let ink = ReviewPalette.ink
+private let muted = ReviewPalette.muted
+private let line = ReviewPalette.line
+private let paper = ReviewPalette.paper
+private let sidebar = ReviewPalette.sidebar
+private let accent = ReviewPalette.accent
+private let approval = ReviewPalette.approval
+private let wash = ReviewPalette.wash
 
 enum ReviewHeaderLayout {
     static func showsWidthButtonTitle(
@@ -397,7 +397,7 @@ private struct InteractionFields: View {
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .frame(height: 80)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                    .background(ReviewPalette.surface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
                     .accessibilityLabel(field.label)
             }
@@ -436,7 +436,7 @@ private struct GeneralCommentField: View {
                 .scrollContentBackground(.hidden)
                 .padding(5)
                 .frame(height: 64)
-                .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                .background(ReviewPalette.surface, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
                 .accessibilityLabel("\(label), opcional")
             if let send {
@@ -546,7 +546,7 @@ private struct FindingCard: View {
                     .scrollContentBackground(.hidden)
                     .padding(5)
                     .frame(height: 64)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                    .background(ReviewPalette.surface, in: RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line).allowsHitTesting(false))
                     .accessibilityLabel("Comentário opcional para o achado da linha \(finding.item.target.sourceRange.start.line)")
             }
@@ -725,7 +725,7 @@ private struct CommentSidebar: View {
                     .foregroundStyle(muted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(.white.opacity(0.55), in: Capsule())
+                    .background(ReviewPalette.surface.opacity(0.55), in: Capsule())
                     .accessibilityLabel("\(count) comentários")
                 Spacer()
             }
@@ -825,7 +825,7 @@ private struct CommentComposer: View {
                 .scrollContentBackground(.hidden)
                 .padding(5)
                 .frame(height: 100)
-                .background(.white, in: RoundedRectangle(cornerRadius: 6))
+                .background(ReviewPalette.surface, in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focused.wrappedValue ? accent.opacity(0.6) : line))
                 .accessibilityLabel("Texto do comentário")
                 .focused(focused)
@@ -964,8 +964,13 @@ struct WelcomeView: View {
 }
 
 struct AgentSettingsView: View {
+    @State private var appearance = ReviewAppearance(defaults: .standard)
+
     @State private var scope: SetupScope = .project
     @State private var copied = false
+
+    private let background = ReviewPalette.color(light: 0xfcfbf8, dark: 0x302d2a)
+    private let promptBackground = ReviewPalette.color(light: 0xf5f2ec, dark: 0x211f1d)
 
     private enum SetupScope: String, CaseIterable {
         case project = "Neste projeto"
@@ -997,6 +1002,24 @@ struct AgentSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Text("Aparência")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Picker("Aparência", selection: $appearance) {
+                    ForEach(ReviewAppearance.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .onChange(of: appearance) {
+                    appearance.save(to: .standard)
+                    NSApp.appearance = appearance.appKitAppearance
+                }
+            }
+            Divider()
             VStack(alignment: .leading, spacing: 5) {
                 Text("Configurar um agente de IA")
                     .font(.system(size: 17, weight: .semibold))
@@ -1022,7 +1045,7 @@ struct AgentSettingsView: View {
                     .padding(12)
             }
             .id(scope)
-            .background(sidebar, in: RoundedRectangle(cornerRadius: 8))
+            .background(promptBackground, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(line).allowsHitTesting(false))
 
             HStack(spacing: 10) {
@@ -1042,7 +1065,7 @@ struct AgentSettingsView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(paper)
+        .background(background)
         .foregroundStyle(ink)
     }
 }
@@ -1067,11 +1090,11 @@ private struct ReviewButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(fill == nil ? ink : .white)
+            .foregroundStyle(fill == nil ? ink : ReviewPalette.filledLabel)
             .padding(.horizontal, 11)
             .frame(height: 31)
             .background(
-                fill ?? Color.white.opacity(0.45),
+                fill ?? ReviewPalette.surface.opacity(0.45),
                 in: RoundedRectangle(cornerRadius: 6)
             )
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(fill == nil ? line : .clear))

@@ -59,6 +59,10 @@ Quando o servidor estiver pronto, use ⌘+clique para ir à definição e o menu
 
 A integração semântica usa JSON-RPC 2.0 sobre stdio em `ReviewCore`. Para adicionar um provedor, declare seu `LanguageServerSpec` em `LanguageServerRegistry` com a linguagem, extensões, marcadores, comando, ambiente e raízes de biblioteca autorizadas. A janela oferece os recursos que o servidor anuncia na inicialização.
 
+## Aparência
+
+Em **Configurações → Aparência**, escolha **Sistema**, **Claro** ou **Escuro**. **Sistema** acompanha o macOS e é o padrão. A escolha vale imediatamente para todas as janelas e é salva neste Mac para a próxima abertura.
+
 ## Integração com agentes
 
 Abra **Configurações** pela engrenagem no início ou pelo menu **Markdown Review → Configurações…** (⌘,) durante a leitura ou a revisão. Escolha **Neste projeto** ou **Globalmente**, use **Copiar prompt** e cole o texto no chat do seu agente.

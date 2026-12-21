@@ -11,7 +11,7 @@ struct PullRequestCanvas: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "pullRequest")
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = ReviewWebView(configuration: config, lightBackground: 0xfbfaf7)
         view.navigationDelegate = context.coordinator
         if let url = Bundle.module.url(forResource: "pull-request", withExtension: "html") {
             view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
