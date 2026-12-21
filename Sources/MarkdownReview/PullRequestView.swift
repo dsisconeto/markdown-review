@@ -11,6 +11,7 @@ struct PullRequestView: View {
     private let paper = ReviewPalette.color(light: 0xfbfaf6, dark: 0x242220)
     private let panel = ReviewPalette.color(light: 0xf1eee7, dark: 0x302d2a)
     private let accent = ReviewPalette.color(light: 0x9c3b24, dark: 0xffa384)
+    private let selectionTint = ReviewPalette.color(light: 0x9c3b24, dark: 0xa34f37)
 
     private enum Scope: Hashable { case pullRequest, project }
 
@@ -122,8 +123,13 @@ struct PullRequestView: View {
             if session.stale {
                 Button("Atualizar Pull Request", action: session.reload).disabled(session.loading || session.sending)
             } else {
-                Button("Enviar revisão", action: { session.showSubmit = true })
-                    .buttonStyle(.borderedProminent).disabled(session.loaded == nil || session.loading || session.sending)
+                Button {
+                    session.showSubmit = true
+                } label: {
+                    ProminentActionLabel(title: "Enviar revisão")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(session.loaded == nil || session.loading || session.sending)
             }
         }
         .padding(.horizontal, 14)
@@ -141,7 +147,7 @@ struct PullRequestView: View {
                 Text("PR (\(loaded.files.count))").tag(Scope.pullRequest)
                 Text("Projeto").tag(Scope.project)
             }
-            .labelsHidden().pickerStyle(.segmented).padding(8)
+            .labelsHidden().pickerStyle(.segmented).tint(selectionTint).padding(8)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
                     if scope == .pullRequest {
@@ -204,7 +210,7 @@ struct PullRequestView: View {
                         Picker("Visualização", selection: Binding(get: { cursor.diff }, set: { value in session.changeMode(value) })) {
                             Text("Diff do PR").tag(true)
                             Text("Arquivo completo").tag(false)
-                        }.labelsHidden().pickerStyle(.segmented).fixedSize().disabled(changed.status == "removed")
+                        }.labelsHidden().pickerStyle(.segmented).tint(selectionTint).fixedSize().disabled(changed.status == "removed")
                         if cursor.diff, !changed.diff.hunks.isEmpty {
                             Button("Hunk anterior", systemImage: "chevron.up") { jumpHunk(-1, changed) }.labelStyle(.iconOnly)
                             Button("Próximo hunk", systemImage: "chevron.down") { jumpHunk(1, changed) }.labelStyle(.iconOnly)
@@ -284,7 +290,7 @@ struct PullRequestView: View {
                     Picker("Chamadas", selection: $session.incoming) {
                         Text("Quem chama").tag(true)
                         Text("O que chama").tag(false)
-                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                    }.labelsHidden().pickerStyle(.segmented).tint(selectionTint).fixedSize()
                 } else { Text(session.results.count.formatted()).foregroundStyle(.secondary) }
                 Spacer()
                 Button("Fechar resultados", systemImage: "xmark") { session.resultTitle = "" }.labelStyle(.iconOnly)
@@ -392,13 +398,13 @@ struct PullRequestView: View {
             Picker("Modo de envio", selection: $pending) {
                 Text("Rascunho no GitHub (Pending)").tag(true)
                 Text("Publicar agora").tag(false)
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.segmented).tint(selectionTint)
             if !pending {
                 Picker("Decisão", selection: $event) {
                     Text("Comentar").tag(PullRequestReviewEvent.comment)
                     Text("Aprovar").tag(PullRequestReviewEvent.approve)
                     Text("Pedir mudanças").tag(PullRequestReviewEvent.requestChanges)
-                }.pickerStyle(.segmented)
+                }.pickerStyle(.segmented).tint(selectionTint)
             }
             Text("Comentário geral do PR")
             TextEditor(text: Binding(get: { session.annotation.summary },
@@ -426,10 +432,14 @@ struct PullRequestView: View {
                     Button("Conferi. Permitir nova tentativa", action: session.retryAfterVerification)
                 } else {
                     let hasBody = !session.annotation.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !notes.isEmpty
-                    Button(pending ? "Salvar rascunho" : "Publicar revisão") { session.submit(pending ? nil : event) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled((!hasBody && inline.isEmpty && (pending || event != .approve)) ||
-                                  (!pending && event == .requestChanges && !hasBody))
+                    Button {
+                        session.submit(pending ? nil : event)
+                    } label: {
+                        ProminentActionLabel(title: pending ? "Salvar rascunho" : "Publicar revisão")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled((!hasBody && inline.isEmpty && (pending || event != .approve)) ||
+                              (!pending && event == .requestChanges && !hasBody))
                 }
             }
         }.padding(22).frame(width: 550).background(paper).disabled(session.sending)

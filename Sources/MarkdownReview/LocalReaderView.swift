@@ -215,9 +215,13 @@ struct LocalReaderView: View {
                 Button("Copiar") { copy(file.draftText) }
                     .disabled(file.draftText.isEmpty)
                 Spacer()
-                Button("Salvar") { _ = reader.save(file) }
-                    .disabled(!file.canSaveDraft)
-                    .buttonStyle(.borderedProminent)
+                Button {
+                    _ = reader.save(file)
+                } label: {
+                    ProminentActionLabel(title: "Salvar")
+                }
+                .disabled(!file.canSaveDraft)
+                .buttonStyle(.borderedProminent)
             }
         }
     }

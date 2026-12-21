@@ -64,6 +64,19 @@ enum ReviewPalette {
     }
 }
 
+struct ProminentActionLabel: View {
+    let title: String
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        if isEnabled {
+            Text(title).foregroundStyle(ReviewPalette.filledLabel)
+        } else {
+            Text(title)
+        }
+    }
+}
+
 final class ReviewWebView: WKWebView {
     private let lightBackground: UInt32
 
