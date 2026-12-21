@@ -2,7 +2,9 @@
 
 ## Arquivar e conferir
 
-Abra o esquema **Markdown Review Store**. Confirme o registro do aplicativo na conta do titular e selecione a equipe correspondente em **Signing & Capabilities**. O projeto propõe reutilizar `dev.markdownreview.app` para manter a associação do Finder. Mantenha macOS 14 como alvo e confirme as plataformas e arquiteturas no arquivo gerado. Se for preciso usar outro identificador, documente a escolha e o efeito no Finder antes da submissão.
+Abra o esquema **Markdown Review Store**. Confirme o registro do aplicativo na conta do titular e selecione a equipe correspondente em **Signing & Capabilities**. A edição da loja usa `tech.sisconeto.markdownreview`, seguindo o domínio Sisconeto Tech. Mantenha macOS 14 como alvo e confirme as plataformas e arquiteturas no arquivo gerado.
+
+A edição por DMG usa `dev.markdownreview.app`. Se as duas edições estiverem disponíveis no Finder, use **Abrir com** para escolher a instalação. Para ajustar a associação de um tipo de arquivo, use **Obter Informações → Abrir com → Alterar Tudo…**. Reabra a pasta do curso na edição da loja para autorizar o acesso às anotações existentes. Os rascunhos de PR ficam no suporte da edição antiga em `~/Library/Application Support/Markdown Review`.
 
 Arquive com **Product → Archive** e distribua pelo Organizer com o método **App Store Connect**. Antes de enviar, confira assinatura, identificador, versão e perfil do app no arquivo. O produto inclui somente o app e seus recursos. Confira o manifesto de privacidade e confirme os entitlements de sandbox, arquivos selecionados com leitura e escrita e rede de entrada e saída na assinatura final. A rede de entrada permite o listener MCP em loopback. A de saída é necessária ao WebKit no build sandboxado validado.
 

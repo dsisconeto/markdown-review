@@ -212,7 +212,7 @@ final class AgentIntegration {
 private enum LocalMCPCredential {
     static let query: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: Bundle.main.bundleIdentifier ?? "dev.markdownreview.app",
+        kSecAttrService as String: Bundle.main.bundleIdentifier ?? "tech.sisconeto.markdownreview",
         kSecAttrAccount as String: "agent-mcp"
     ]
 

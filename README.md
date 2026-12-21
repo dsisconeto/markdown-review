@@ -242,7 +242,7 @@ xcodebuild -project Packaging/AppStore/MarkdownReview.xcodeproj \
   -archivePath build/MarkdownReview.xcarchive archive
 ```
 
-Para distribuição, selecione no Xcode a equipe autorizada para o registro `dev.markdownreview.app` e confira a versão e o número de compilação no App Store Connect antes de arquivar. O teste local pode usar um identificador de bundle exclusivo para preservar os dados de uma instalação existente. Os passos de assinatura, TestFlight e aceite estão em [Distribuição pela Mac App Store](Packaging/AppStore/Distribution.md).
+Para distribuição, selecione no Xcode a equipe autorizada para o registro `tech.sisconeto.markdownreview` e confira a versão e o número de compilação no App Store Connect antes de arquivar. O teste local pode usar um identificador de bundle exclusivo para preservar os dados de uma instalação existente. Os passos de assinatura, TestFlight e aceite estão em [Distribuição pela Mac App Store](Packaging/AppStore/Distribution.md).
 
 ### Build local pelo SwiftPM
 
