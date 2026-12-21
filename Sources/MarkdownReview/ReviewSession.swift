@@ -208,6 +208,8 @@ final class ReviewSession {
     private(set) var allFiles: [ReviewFile]
     private(set) var tree: [ReviewTreeNode]
     let responseURL: URL?
+    let deliverAgentResult: ((ReviewResult?) -> Void)?
+    var deliversResult: Bool { responseURL != nil || deliverAgentResult != nil }
     let codeReview: Bool
     let interaction: ReviewInteraction?
     var activeFile: ReviewFile? {
@@ -230,7 +232,8 @@ final class ReviewSession {
     @ObservationIgnored private var finished = false
 
     init(documents: [MarkdownDocument], reading: [MarkdownDocument], references: [MarkdownDocument],
-         responseURL: URL?, codeReview: Bool, interaction: ReviewInteraction?, live: Bool = false) {
+         responseURL: URL?, codeReview: Bool, interaction: ReviewInteraction?, live: Bool = false,
+         deliverAgentResult: ((ReviewResult?) -> Void)? = nil) {
         let files = documents.map { ReviewFile(document: $0) }
         self.files = files
         let allFiles = files + reading.map { ReviewFile(document: $0, role: .reading) }
@@ -239,6 +242,7 @@ final class ReviewSession {
         tree = ReviewTreeNode.build(allFiles)
         activeFile = allFiles.first
         self.responseURL = responseURL
+        self.deliverAgentResult = deliverAgentResult
         liveDirectory = live ? responseURL?.deletingLastPathComponent() : nil
         self.codeReview = codeReview
         self.interaction = interaction
@@ -407,6 +411,11 @@ final class ReviewSession {
     func finish(in window: NSWindow?) {
         processLive()
         guard interaction == nil, finishBlocker == nil else { return }
+        if let deliverAgentResult {
+            deliverAgentResult(result(.completed))
+            complete()
+            return
+        }
         guard let responseURL else {
             if readingOnly {
                 complete()
@@ -522,7 +531,7 @@ final class ReviewSession {
         guard liveInFlight != nil || customAnswers || files.map(\.entries) != lastExport || files.contains(where: \.canSaveDraft)
             || findings != lastFindingsExport || generalCommentForExport != lastGeneralCommentExport else { return true }
         let alert = NSAlert()
-        alert.messageText = responseURL == nil ? "Fechar esta revisão?" : "Cancelar a revisão no terminal?"
+        alert.messageText = deliversResult ? "Cancelar esta revisão?" : "Fechar esta revisão?"
         alert.informativeText = interaction != nil
             ? "As respostas preenchidas serão descartadas."
             : codeReview
@@ -534,7 +543,13 @@ final class ReviewSession {
     }
 
     func notifyCancellation() {
-        guard !finished, let responseURL else { return }
+        guard !finished else { return }
+        if let deliverAgentResult {
+            finished = true
+            deliverAgentResult(nil)
+            return
+        }
+        guard let responseURL else { return }
         if interaction != nil {
             try? InteractionResult(status: .cancelled).json().write(to: responseURL, options: .atomic)
         } else {
@@ -553,13 +568,16 @@ final class ReviewSession {
             try result.json().write(to: url, options: .atomic)
             return
         }
-        let result = ReviewResult(status: status, files: files.map { file in
+        try result(status).json().write(to: url, options: .atomic)
+    }
+
+    private func result(_ status: ReviewResult.Status) -> ReviewResult {
+        ReviewResult(status: status, files: files.map { file in
             ReviewResult.File(
                 source: file.document.identity,
                 comments: status == .completed ? file.entries.map(\.comment) : []
             )
         }, generalComment: generalCommentForExport)
-        try result.json().write(to: url, options: .atomic)
     }
 
     private func present(_ error: Error, in window: NSWindow?) {

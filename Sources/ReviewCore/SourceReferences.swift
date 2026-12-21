@@ -45,6 +45,17 @@ enum ReferenceSyntax {
 }
 
 public extension ReviewRequest {
+    init(authorizedFiles: [URL], mode: ReviewInput.Mode) throws {
+        guard !authorizedFiles.isEmpty else { throw ReviewInputError.empty }
+        let snapshots = try authorizedFiles.map { url in
+            let document = ReviewInput(url: url, mode: mode)
+            return try ReviewSnapshot(url: url, bytes: nil, inlineTitle: nil, format: document.format,
+                                      language: document.language, firstLine: nil, imageByteLimit: 0,
+                                      blocksRemoteImages: true) { _ in nil }
+        }
+        self.init(snapshots: mode == .review ? snapshots : [], readingFiles: mode == .reading ? snapshots : [])
+    }
+
     init(urls: [URL], codeReview: Bool = false, sourceRoot: URL? = nil) throws {
         try self.init(documents: urls.map { ReviewInput(url: $0) }, codeReview: codeReview, sourceRoot: sourceRoot)
     }

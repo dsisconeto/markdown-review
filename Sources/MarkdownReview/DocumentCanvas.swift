@@ -44,7 +44,7 @@ struct DocumentCanvas: NSViewRepresentable {
 
     private static func resource(_ name: String, withExtension ext: String) -> URL? {
         Bundle.main.url(forResource: name, withExtension: ext)
-            ?? Bundle.module.url(forResource: name, withExtension: ext)
+            ?? packageResourceURL(name, ext)
     }
 
     nonisolated static func renderPage(
@@ -385,4 +385,13 @@ struct DocumentCanvas: NSViewRepresentable {
             )
         }
     }
+}
+
+
+func packageResourceURL(_ name: String, _ ext: String) -> URL? {
+    #if SWIFT_PACKAGE
+    Bundle.module.url(forResource: name, withExtension: ext)
+    #else
+    nil
+    #endif
 }

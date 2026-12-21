@@ -3,6 +3,10 @@ import ReviewCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum ReviewEdition {
+    static let isStore = Bundle.main.object(forInfoDictionaryKey: "MarkdownReviewStoreEdition") as? Bool == true
+}
+
 @main
 struct ReviewApp {
     @MainActor static func main() {
@@ -22,6 +26,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var closingPullRequests: [UUID: Task<Void, Never>] = [:]
     private var welcome: NSWindow?
     private var settings: NSWindow?
+    private let integration = AgentIntegration()
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.appearance = ReviewAppearance(defaults: .standard).appKitAppearance
@@ -30,6 +35,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
+        if ReviewEdition.isStore {
+            integration.openReview = { [weak self] request, deliverResult in
+                guard let self else { throw ReviewAppError("Markdown Review is unavailable.") }
+                let controller = try showReview(request, deliverAgentResult: deliverResult)
+                return { [weak controller] in controller?.window?.close() }
+            }
+            integration.restore()
+        }
     }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
@@ -45,6 +58,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func application(_ sender: NSApplication, openFiles filenames: [String]) {
         let urls = filenames.map { URL(fileURLWithPath: $0) }
         let documents = urls.filter { $0.pathExtension != ReviewRequest.fileExtension }
+        if ReviewEdition.isStore {
+            let success = !documents.isEmpty && open(documents)
+            sender.reply(toOpenOrPrint: success ? .success : .failure)
+            return
+        }
         var success = documents.isEmpty || open(documents)
         for request in urls where request.pathExtension == ReviewRequest.fileExtension {
             if request.lastPathComponent == PullRequestLaunch.filename {
@@ -59,6 +77,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
               readers.values.allSatisfy({ $0.reader.approveClosing() }),
               pullRequests.values.allSatisfy({ $0.session.prepareClose() }) else { return .terminateCancel }
         windows.values.forEach { $0.session.notifyCancellation() }
+        integration.stop()
         if !pullRequests.isEmpty || !closingPullRequests.isEmpty {
             Task {
                 for controller in pullRequests.values { await controller.session.close() }
@@ -72,7 +91,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        pullRequests.isEmpty && closingPullRequests.isEmpty
+        !ReviewEdition.isStore && pullRequests.isEmpty && closingPullRequests.isEmpty
     }
 
     @objc private func choosePullRequest() {
@@ -251,6 +270,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     private func open(_ urls: [URL], clipboardMode: ReviewInput.Mode? = nil,
                       clipboardLanguage: String? = nil, manualReview: Bool = false) -> Bool {
         var responseURL: URL?
+        let access = StoreFileAccess(urls: urls)
+        defer { withExtendedLifetime(access) {} }
         do {
             let request: ReviewRequest
             if let clipboardMode {
@@ -258,13 +279,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw ReviewAppError("Copie um texto antes de abrir a revisão.")
                 }
-                request = try ReviewRequest(
-                    documents: [ReviewInput(text: text, title: clipboardLanguage == nil ? "Texto copiado" : "Código copiado",
-                                            mode: clipboardMode, format: clipboardLanguage == nil ? .markdown : .code,
-                                            language: clipboardLanguage)],
-                    resolveInlineReferences: false
-                )
-            } else if urls.count == 1, let url = urls.first, url.pathExtension == ReviewRequest.fileExtension {
+                if ReviewEdition.isStore {
+                    let snapshot = ReviewSnapshot(agentIdentity: "inline:" + UUID().uuidString,
+                        title: clipboardLanguage == nil ? "Texto copiado" : "Código copiado", text: text,
+                        format: clipboardLanguage == nil ? .markdown : .code, language: clipboardLanguage)
+                    request = ReviewRequest(snapshots: clipboardMode == .review ? [snapshot] : [],
+                                            readingFiles: clipboardMode == .reading ? [snapshot] : [])
+                } else {
+                    request = try ReviewRequest(
+                        documents: [ReviewInput(text: text, title: clipboardLanguage == nil ? "Texto copiado" : "Código copiado",
+                                                mode: clipboardMode, format: clipboardLanguage == nil ? .markdown : .code,
+                                                language: clipboardLanguage)],
+                        resolveInlineReferences: false
+                    )
+                }
+            } else if !ReviewEdition.isStore, urls.count == 1, let url = urls.first, url.pathExtension == ReviewRequest.fileExtension {
                 let directory = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
                 let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
                 guard url.lastPathComponent == ReviewRequest.filename,
@@ -282,47 +311,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                         guard urls.count == 1 else {
                             throw ReviewAppError("Escolha uma pasta ou selecione apenas arquivos.")
                         }
-                        showReader(try LocalMarkdown(folder: folders[0]))
+                        showReader(try LocalMarkdown(folder: folders[0], restrictToAuthorizedFiles: ReviewEdition.isStore), access: access)
                         return true
                     }
                     if !urls.isEmpty, urls.allSatisfy(LocalMarkdown.supports) {
-                        showReader(LocalMarkdown(files: urls))
+                        showReader(LocalMarkdown(files: urls, restrictToAuthorizedFiles: ReviewEdition.isStore), access: access)
                         return true
                     }
                 }
-                request = try ReviewRequest(urls: urls)
+                if ReviewEdition.isStore {
+                    request = try ReviewRequest(authorizedFiles: urls, mode: manualReview ? .review : .reading)
+                } else {
+                    request = try ReviewRequest(urls: urls)
+                }
             }
-            let codeReview = request.codeReview
-            let documents = try request.snapshots.map { try MarkdownDocument(snapshot: $0, codeReview: codeReview) }
-            let reading = try request.readingFiles.map { try MarkdownDocument(snapshot: $0) }
-            let references = try request.relatedFiles.map { try MarkdownDocument(snapshot: $0) }
-            let paths = (documents + reading + references).map(\.identity.path)
-            guard request.interaction != nil || !documents.isEmpty || !reading.isEmpty,
-                  Set(paths).count == paths.count else {
-                throw ReviewAppError("Abra pelo menos um documento. Cada entrada deve ser distinta.")
-            }
-            if request.interaction?.findingActions != nil && documents.allSatisfy({ $0.codeReviewItems.isEmpty }) {
-                throw ReviewAppError("Para usar findingActions, inclua uma lista de itens em um Markdown em revisão.")
-            }
-            let session = ReviewSession(documents: documents, reading: reading, references: references,
-                                        responseURL: responseURL, codeReview: codeReview, interaction: request.interaction,
-                                        live: request.live != nil)
-            let controller = ReviewWindow(session: session, open: { [weak self] in self?.chooseFile() })
-            let id = ObjectIdentifier(controller)
-            controller.didClose = { [weak self] in self?.windows.removeValue(forKey: id) }
-            windows[id] = controller
-            if responseURL != nil {
-                NSApp.unhideWithoutActivation()
-                controller.window?.collectionBehavior.insert(.moveToActiveSpace)
-            }
-            NSApp.activate()
-            controller.showWindow(nil)
-            controller.window?.makeKeyAndOrderFront(nil)
-            if responseURL != nil {
-                controller.window?.orderFrontRegardless()
-            }
-            welcome?.close()
-            welcome = nil
+            _ = try showReview(request, responseURL: responseURL)
             return true
         } catch {
             if let responseURL {
@@ -336,10 +339,47 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
     }
 
-    private func showReader(_ library: LocalMarkdown, fragment: String? = nil) {
+    private func showReview(_ request: ReviewRequest, responseURL: URL? = nil,
+                            deliverAgentResult: ((ReviewResult?) -> Void)? = nil) throws -> ReviewWindow {
+        let codeReview = request.codeReview
+        let documents = try request.snapshots.map { try MarkdownDocument(snapshot: $0, codeReview: codeReview) }
+        let reading = try request.readingFiles.map { try MarkdownDocument(snapshot: $0) }
+        let references = try request.relatedFiles.map { try MarkdownDocument(snapshot: $0) }
+        let paths = (documents + reading + references).map(\.identity.path)
+        guard request.interaction != nil || !documents.isEmpty || !reading.isEmpty,
+              Set(paths).count == paths.count else {
+            throw ReviewAppError("Abra pelo menos um documento. Cada entrada deve ser distinta.")
+        }
+        if request.interaction?.findingActions != nil && documents.allSatisfy({ $0.codeReviewItems.isEmpty }) {
+            throw ReviewAppError("Para usar findingActions, inclua uma lista de itens em um Markdown em revisão.")
+        }
+        let session = ReviewSession(documents: documents, reading: reading, references: references,
+                                    responseURL: responseURL, codeReview: codeReview, interaction: request.interaction,
+                                    live: request.live != nil, deliverAgentResult: deliverAgentResult)
+        let controller = ReviewWindow(session: session, open: { [weak self] in self?.chooseFile() })
+        let id = ObjectIdentifier(controller)
+        controller.didClose = { [weak self] in self?.windows.removeValue(forKey: id) }
+        windows[id] = controller
+        if session.deliversResult {
+            NSApp.unhideWithoutActivation()
+            controller.window?.collectionBehavior.insert(.moveToActiveSpace)
+        }
+        NSApp.activate()
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        if session.deliversResult {
+            controller.window?.orderFrontRegardless()
+        }
+        welcome?.close()
+        welcome = nil
+        return controller
+    }
+
+    private func showReader(_ library: LocalMarkdown, fragment: String? = nil, access: StoreFileAccess? = nil) {
         let controller = LocalReaderWindow(
             reader: LocalReader(library: library, fragment: fragment),
             open: { [weak self] in self?.chooseFile() },
+            access: access,
             openOutside: { [weak self] url, fragment in
                 guard let self else { return }
                 do {
@@ -375,7 +415,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         window.titlebarAppearsTransparent = true
         window.contentView = NSHostingView(rootView: WelcomeView(
             open: { [weak self] in self?.chooseFile() },
-            openPullRequest: { [weak self] in self?.choosePullRequest() },
+            openPullRequest: ReviewEdition.isStore ? nil : { [weak self] in self?.choosePullRequest() },
             openSettings: { [weak self] in self?.showSettings() }
         ))
         window.center()
@@ -395,7 +435,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         )
         window.title = "Configurações"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: AgentSettingsView())
+        if ReviewEdition.isStore {
+            window.contentView = NSHostingView(rootView: MCPSettingsView(integration: integration))
+        } else {
+            window.contentView = NSHostingView(rootView: AgentSettingsView())
+        }
         window.delegate = self
         settings = window
         window.center()
@@ -421,7 +465,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         let file = NSMenu(title: "Arquivo")
         add(file, "Abrir…", #selector(chooseFile), "o")
         add(file, "Revisar arquivos…", #selector(chooseReviewFiles), "")
-        add(file, "Revisar Pull Request…", #selector(choosePullRequest), "")
+        if !ReviewEdition.isStore { add(file, "Revisar Pull Request…", #selector(choosePullRequest), "") }
         add(file, "Revisar texto copiado", #selector(reviewCopiedText), "")
         add(file, "Revisar código copiado…", #selector(reviewCopiedCode), "")
         add(file, "Ler texto copiado", #selector(readCopiedText), "")
@@ -513,10 +557,12 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
 @MainActor
 private final class LocalReaderWindow: NSWindowController, NSWindowDelegate {
     let reader: LocalReader
+    private let access: StoreFileAccess?
     var didClose: (() -> Void)?
 
-    init(reader: LocalReader, open: @escaping () -> Void, openOutside: @escaping (URL, String?) -> Void) {
+    init(reader: LocalReader, open: @escaping () -> Void, access: StoreFileAccess?, openOutside: @escaping (URL, String?) -> Void) {
         self.reader = reader
+        self.access = access
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1260, height: 760),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
@@ -571,4 +617,15 @@ private final class PullRequestWindow: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
     func windowShouldClose(_ sender: NSWindow) -> Bool { session.prepareClose() }
     func windowWillClose(_ notification: Notification) { didClose?() }
+}
+
+
+private final class StoreFileAccess {
+    private let scoped: [URL]
+
+    init(urls: [URL]) {
+        scoped = ReviewEdition.isStore ? urls.filter { $0.startAccessingSecurityScopedResource() } : []
+    }
+
+    deinit { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
 }

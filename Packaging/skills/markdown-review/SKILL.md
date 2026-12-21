@@ -3,6 +3,16 @@ name: markdown-review
 description: Use o app Markdown Review no macOS para enviar código, Markdown, arquivos de texto ou trechos à revisão humana e receber comentários ancorados. Ative quando o usuário pedir Markdown Review ou para abrir conteúdo no app para revisão.
 ---
 
+Se o Codex expuser o servidor MCP `markdown_review`, use-o para a edição da Mac App Store.
+
+1. Leia os arquivos autorizados no workspace como texto UTF-8. Chame `review_markdown` uma vez com todos os snapshots, um UUID novo em `request_id` e a lista `documents`. Cada entrada inclui `identity`, `title`, `text`, `format` (`markdown`, `text` ou `code`) e `mode` (`review` ou `reading`). Use `reading` para referências. Identifique o original com um caminho relativo ao workspace e forneça o conteúdo explicitamente.
+2. Guarde o `session_id` e consulte `review_status` enquanto o usuário revisa, respeitando `poll_after_seconds`. Se perder a resposta da abertura e o app continuar aberto, repita com o mesmo `request_id` e os mesmos snapshots. Se perder a conexão depois de receber o ID, consulte a mesma sessão depois de reconectar.
+3. Leia `review.decision` e `review.generalComment`. Os comentários ancorados ficam em `review.comments` ou `review.files[].comments`. Confira `source.sha256` contra o documento atual antes de interpretar os trechos. Para `cancelled`, `interrupted`, `expired` ou `ended`, informe o estado e aguarde instruções antes de abrir outra sessão.
+
+Se a edição da loja estiver indisponível, peça que o usuário abra o app e confira **Configurações → Integração com agentes**. Use a configuração fornecida pelo app. A credencial deve ser fornecida ao processo do Codex pela variável de ambiente indicada, fora do chat. A revisão ao vivo, a revisão de PR, a revisão estruturada de achados e as interações com campos personalizados exigem uma edição com a CLI.
+
+Quando o usuário estiver em uma edição com CLI, siga o fluxo abaixo.
+
 Abra `markdown-review --help` para consultar o protocolo da CLI instalada. Passe todos os arquivos da mesma revisão em uma única chamada. Em uma revisão com vários arquivos, associe cada comentário ao caminho do item correspondente de `files`. A janela é para o usuário comentar, e o agente recebe os comentários ao término.
 
 Quando o resultado incluir `generalComment`, aplique esse comentário à revisão inteira.

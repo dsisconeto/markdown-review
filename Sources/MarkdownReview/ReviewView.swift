@@ -920,7 +920,7 @@ private struct TargetPreview: View {
 
 struct WelcomeView: View {
     let open: () -> Void
-    let openPullRequest: () -> Void
+    let openPullRequest: (() -> Void)?
     let openSettings: () -> Void
 
     var body: some View {
@@ -936,11 +936,13 @@ struct WelcomeView: View {
                 }
                 .buttonStyle(ReviewButtonStyle(fill: accent))
 
-                Button(action: openPullRequest) {
-                    Label("Revisar Pull Request…", systemImage: "arrow.triangle.pull")
-                        .frame(width: 210)
+                if let openPullRequest {
+                    Button(action: openPullRequest) {
+                        Label("Revisar Pull Request…", systemImage: "arrow.triangle.pull")
+                            .frame(width: 210)
+                    }
+                    .buttonStyle(ReviewButtonStyle())
                 }
-                .buttonStyle(ReviewButtonStyle())
             }
             .padding(.top, 14)
         }

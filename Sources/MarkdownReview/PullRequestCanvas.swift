@@ -15,7 +15,7 @@ struct PullRequestCanvas: NSViewRepresentable {
         let webView = canvas.webView
         context.coordinator.canvas = canvas
         webView.navigationDelegate = context.coordinator
-        if let url = Bundle.module.url(forResource: "pull-request", withExtension: "html"),
+        if let url = Bundle.main.url(forResource: "pull-request", withExtension: "html") ?? packageResourceURL("pull-request", "html"),
            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) != nil {
             return canvas
         }
