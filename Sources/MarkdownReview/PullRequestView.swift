@@ -438,6 +438,7 @@ struct PullRequestView: View {
                         ProminentActionLabel(title: pending ? "Salvar rascunho" : "Publicar revisão")
                     }
                     .buttonStyle(.borderedProminent)
+                    .tint(accent)
                     .disabled((!hasBody && inline.isEmpty && (pending || event != .approve)) ||
                               (!pending && event == .requestChanges && !hasBody))
                 }

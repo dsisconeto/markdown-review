@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import WebKit
 
 enum ReviewAppearance: String, CaseIterable {
     static let preferenceKey = "reviewAppearance"
@@ -74,27 +73,5 @@ struct ProminentActionLabel: View {
         } else {
             Text(title)
         }
-    }
-}
-
-final class ReviewWebView: WKWebView {
-    private let lightBackground: UInt32
-
-    init(configuration: WKWebViewConfiguration, lightBackground: UInt32) {
-        self.lightBackground = lightBackground
-        super.init(frame: .zero, configuration: configuration)
-        updateBackground()
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBackground()
-    }
-
-    private func updateBackground() {
-        let appearance = window == nil ? NSApp.effectiveAppearance : effectiveAppearance
-        underPageBackgroundColor = ReviewPalette.rgb(ReviewPalette.isDark(appearance) ? 0x242220 : lightBackground)
     }
 }
