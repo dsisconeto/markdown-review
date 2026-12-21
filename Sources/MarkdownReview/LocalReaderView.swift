@@ -87,7 +87,7 @@ struct LocalReaderView: View {
             Button("Abrir…", systemImage: "folder", action: open)
             if let file = reader.activeFile {
                 Toggle(isOn: $reader.commentsVisible) {
-                    Label("Comentários (\(file.entries.count))", systemImage: "bubble")
+                    Label(file.canCommentInDocument ? "Comentários (\(file.entries.count))" : "Comentários", systemImage: "bubble")
                 }
                 .toggleStyle(.button)
             }
@@ -147,7 +147,7 @@ struct LocalReaderView: View {
 
     private func canvas(_ file: ReviewFile) -> some View {
         DocumentCanvas(
-            file: file, commentsEnabled: true, saved: file.allAnchors, active: file.activeAnchors,
+            file: file, commentsEnabled: file.canCommentInDocument, saved: file.allAnchors, active: file.activeAnchors,
             jumpRequest: file.jumpRequest, location: nil,
             reader: .init(request: reader.position, link: { reader.link($0, in: file, scroll: $1) },
                           scrolled: { reader.scrolled($0, in: file) }),
@@ -157,7 +157,24 @@ struct LocalReaderView: View {
         .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func comments(_ file: ReviewFile) -> some View {
+    @ViewBuilder private func comments(_ file: ReviewFile) -> some View {
+        if file.canCommentInDocument {
+            editableComments(file)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Comentários")
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(LocalMarkdown.Failure.folderAuthorizationRequired.localizedDescription)
+                Button("Abrir pasta…", action: open)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+        }
+    }
+
+    private func editableComments(_ file: ReviewFile) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Comentários \(file.entries.count)")
                 .font(.title3.weight(.semibold))

@@ -2,6 +2,7 @@
 .swiftpm/
 build/
 .DS_Store
+xcuserdata/
 
 # Local signing and distribution
 *.p8

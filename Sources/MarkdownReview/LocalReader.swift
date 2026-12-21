@@ -131,7 +131,7 @@ final class LocalReader {
 
     private func document(at url: URL) throws -> ReviewFile {
         if let file = files[url] { return file }
-        let file = ReviewFile(document: try library.read(url), role: .local)
+        let file = ReviewFile(document: try library.read(url), role: library.permitsNotes ? .local : .reading)
         file.onStartComment = { [weak self] in self?.commentsVisible = true }
         files[url] = file
         refresh(file)
@@ -172,12 +172,17 @@ final class LocalReader {
         return archive
     }
 
-    func notesPath(for file: ReviewFile) -> String { archive(for: file).store.url.path }
-    func notesError(for file: ReviewFile) -> String? { archive(for: file).error }
+    func notesPath(for file: ReviewFile) -> String {
+        library.permitsNotes ? archive(for: file).store.url.path : ""
+    }
+    func notesError(for file: ReviewFile) -> String? {
+        library.permitsNotes ? archive(for: file).error : LocalMarkdown.Failure.folderAuthorizationRequired.localizedDescription
+    }
 
     func isOld(_ entry: ReviewFile.Entry) -> Bool { entry.anchors.isEmpty }
 
     private func refresh(_ file: ReviewFile) {
+        guard library.permitsNotes else { return }
         let archive = archive(for: file)
         let path = archive.store.relativePath(for: URL(fileURLWithPath: file.id))
         let entries = (archive.snapshot?.notes ?? []).filter { $0.path == path }.map { note in
@@ -189,7 +194,7 @@ final class LocalReader {
     }
 
     func save(_ file: ReviewFile) -> Bool {
-        guard let entry = file.draftEntry() else { return false }
+        guard library.permitsNotes, let entry = file.draftEntry() else { return false }
         let archive = archive(for: file)
         let existing = archive.snapshot?.note(entry.id)
         if let original = file.draft?.existing?.comment, existing?.comment != original {
@@ -206,6 +211,7 @@ final class LocalReader {
     }
 
     func remove(_ entry: ReviewFile.Entry, in file: ReviewFile) {
+        guard library.permitsNotes else { return }
         _ = write(nil, id: entry.id, to: archive(for: file), from: file)
     }
 

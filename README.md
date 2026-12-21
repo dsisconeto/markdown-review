@@ -1,16 +1,16 @@
 # Markdown Review
 
-**Seu agente de IA abre código, Markdown e texto para revisão no Mac. Você comenta um trecho ou a revisão inteira e o agente recebe o resultado.**
+**Leia e revise código, Markdown e texto no Mac. Use a integração MCP para devolver comentários e uma decisão ao agente.**
 
 Revise uma proposta, confira um trecho de código e consulte os arquivos de contexto na mesma janela. A árvore de documentos mantém o acesso ao material e o resultado liga cada comentário pontual ao conteúdo revisado.
 
-[Baixar para Mac](https://sisconeto.tech/markdown-review/) · [Ver a revisão em quatro etapas](https://sisconeto.tech/markdown-review/#revisao-em-imagens) · [Compilar o projeto](#compilar-o-projeto)
+[Página do aplicativo](https://sisconeto.tech/markdown-review/) · [Integração MCP](#integração-mcp-com-o-codex) · [Compilar o projeto](#compilar-o-projeto)
 
 ![Plano de lançamento no Markdown Review com um comentário sobre a versão mínima do macOS vinculado à linha 7.](docs/revisao.webp)
 
 ## Primeira revisão
 
-Baixe o DMG mais recente pela página do aplicativo e arraste o **Markdown Review** para **Aplicativos**. A versão distribuída requer um Mac com Apple Silicon e macOS 14 ou posterior.
+O app requer macOS 14 ou posterior. Na edição da Mac App Store, comece pelo Finder ou escolha **Arquivo → Revisar arquivos…**. O agente é opcional. Consulte a [página do aplicativo](https://sisconeto.tech/markdown-review/) para a disponibilidade da edição.
 
 Peça a um agente com acesso ao Terminal do Mac que abra a revisão. Por exemplo:
 
@@ -34,9 +34,11 @@ Use **Abrir pasta ou arquivo…** no início ou **Arquivo → Abrir…** (⌘O) 
 
 No Finder, clique em um arquivo `.md`, `.markdown` ou `.mdown` com o botão direito e use **Abrir com → Markdown Review**. Para tornar o app padrão daquela extensão, selecione o arquivo, pressione ⌘I, escolha **Markdown Review** em **Abrir com** e clique em **Alterar Tudo…**. Repita para as outras extensões que quiser alterar.
 
-O botão **Comentários** abre o painel das suas anotações. Selecione texto e use **Comentar seleção**, ou use o **+** ao lado de um bloco. O primeiro salvamento cria `.markdown-review.json` na raiz do curso ou na pasta do arquivo aberto individualmente. Reabra a mesma raiz para voltar às anotações do curso. Se compartilhar ou versionar a pasta, esse JSON pode expor as anotações. Os arquivos originais ficam intactos, e as sessões de revisão manual ou pela CLI guardam seus comentários separadamente.
+O botão **Comentários** abre o painel das suas anotações. Selecione texto e use **Comentar seleção**, ou use o **+** ao lado de um bloco. O primeiro salvamento cria `.markdown-review.json` na raiz autorizada. Na edição da loja, abra a pasta para autorizar o acesso a referências e salvar as anotações. Ao abrir um arquivo individual pelo Finder, a autorização vale para o próprio arquivo. Reabra a mesma raiz para voltar às anotações do curso. Se compartilhar ou versionar a pasta, esse JSON pode expor as anotações. Os arquivos originais ficam intactos, e as sessões de revisão manual ou pelo agente guardam seus comentários separadamente.
 
 ## Revisar Pull Requests do GitHub
+
+Disponível nas edições anteriores distribuídas por DMG e no build local pelo SwiftPM.
 
 Abra **Arquivo → Revisar Pull Request…**, selecione a pasta local do repositório e informe o link do PR. Também é possível abrir pelo Terminal.
 
@@ -63,7 +65,58 @@ A integração semântica usa JSON-RPC 2.0 sobre stdio em `ReviewCore`. Para adi
 
 Em **Configurações → Aparência**, escolha **Sistema**, **Claro** ou **Escuro**. **Sistema** acompanha o macOS e é o padrão. A escolha vale imediatamente para todas as janelas e é salva neste Mac para a próxima abertura.
 
-## Integração com agentes
+## Integração MCP com o Codex
+
+Na edição da Mac App Store, abra **Configurações → Integração com agentes** e ative o MCP. Use **Copiar configuração** para adicionar o servidor à configuração do Codex. O app mantém o endereço local estável e a configuração usa uma variável de ambiente para a credencial.
+
+```toml
+[mcp_servers.markdown_review]
+url = "http://127.0.0.1:43120/mcp"
+bearer_token_env_var = "MARKDOWN_REVIEW_MCP_TOKEN"
+```
+
+Use a ação **Copiar credencial** no fluxo de configuração para fornecer o valor da variável apenas ao processo do Codex. Para iniciar o Codex pelo Terminal sem gravar a credencial no histórico, execute em zsh:
+
+```sh
+read -rs 'MARKDOWN_REVIEW_MCP_TOKEN?Cole a credencial e pressione Enter: '
+printf '\n'
+MARKDOWN_REVIEW_MCP_TOKEN="$MARKDOWN_REVIEW_MCP_TOKEN" codex
+unset MARKDOWN_REVIEW_MCP_TOKEN
+```
+
+Mantenha o app aberto. Se a conexão falhar, abra o Markdown Review e confira o estado da integração nas Configurações. Use **Tentar novamente** se a porta estiver ocupada. Se você renovou a credencial, forneça a nova e inicie uma nova sessão do Codex. Deixe a credencial fora do chat, dos arquivos de configuração e dos logs.
+
+O agente lê os arquivos autorizados e envia os respectivos snapshots em uma chamada a `review_markdown`. Use um `request_id` novo por revisão. Se a resposta se perder após o envio e o app continuar aberto, repita a chamada com o mesmo ID e conteúdo para recuperar a sessão existente.
+
+```json
+{
+  "request_id": "1591a183-25d9-458c-ac1e-27f68280bc21",
+  "documents": [
+    {
+      "identity": "plano.md",
+      "title": "Plano",
+      "text": "# Plano\n\nValide as etapas.",
+      "format": "markdown",
+      "mode": "review"
+    },
+    {
+      "identity": "referencia.txt",
+      "title": "Referência",
+      "text": "Contexto para consulta.",
+      "format": "text",
+      "mode": "reading"
+    }
+  ]
+}
+```
+
+Use `review_status` com o `session_id` retornado. A consulta devolve `pending` enquanto a janela espera uma decisão humana. Em `completed`, o campo `review` traz a decisão e os comentários. A lista `snapshots` inclui identidades, hashes e modos de todos os snapshots, inclusive as referências em modo `reading`. Confira o hash do arquivo de trabalho antes de aplicar um comentário.
+
+Um cancelamento devolve `cancelled`. Desativar o MCP interrompe as revisões pendentes, que devolvem `interrupted` após reconectar. Enquanto o app estiver aberto, uma sessão concluída fica disponível por até 24 horas e depois devolve `expired`. Depois de relançar o app, consultar uma sessão antiga devolve `ended`.
+
+## Integração com agentes pela CLI
+
+Estas instruções valem para as edições por DMG e para o build local pelo SwiftPM.
 
 Abra **Configurações** pela engrenagem no início ou pelo menu **Markdown Review → Configurações…** (⌘,) durante a leitura ou a revisão. Escolha **Neste projeto** ou **Globalmente**, use **Copiar prompt** e cole o texto no chat do seu agente.
 
@@ -179,6 +232,20 @@ Antes de aplicar uma correção, compare o SHA-256 do arquivo em `source.path` c
 
 ## Compilar o projeto
 
+### Edição da Mac App Store
+
+Abra `Packaging/AppStore/MarkdownReview.xcodeproj` no Xcode e escolha o esquema **Markdown Review Store**. O alvo usa o mesmo código Swift do build local. O produto contém o app sandboxado com os recursos para leitura, revisão manual e MCP.
+
+```sh
+xcodebuild -project Packaging/AppStore/MarkdownReview.xcodeproj \
+  -scheme "Markdown Review Store" -destination "generic/platform=macOS" \
+  -archivePath build/MarkdownReview.xcarchive archive
+```
+
+Para distribuição, selecione no Xcode a equipe autorizada para o registro `tech.sisconeto.markdownreview` e confira a versão e o número de compilação no App Store Connect antes de arquivar. O teste local pode usar um identificador de bundle exclusivo para preservar os dados de uma instalação existente. Os passos de assinatura, TestFlight e aceite estão em [Distribuição pela Mac App Store](Packaging/AppStore/Distribution.md).
+
+### Build local pelo SwiftPM
+
 Em um Mac com macOS 14 ou posterior, Swift 6 e as ferramentas de linha de comando da Apple, execute na raiz do repositório:
 
 ```sh
@@ -189,3 +256,13 @@ Em um Mac com macOS 14 ou posterior, Swift 6 e as ferramentas de linha de comand
 O primeiro comando gera o app com assinatura ad hoc e a CLI em `build/`. O segundo abre o [documento de exemplo](Examples/spec.md) para testar uma revisão completa.
 
 Os diagramas são renderizados localmente com [Mermaid 11.17.2](Sources/MarkdownReview/Resources/Mermaid-LICENSE.txt). Se um diagrama for inválido, o app mostra o código-fonte para revisão. O destaque de sintaxe usa [Highlight.js 11.12.0](Sources/MarkdownReview/Resources/Highlight-LICENSE.txt) e roda localmente.
+
+## Privacidade da edição da Mac App Store
+
+O Markdown Review processa documentos e comentários no seu Mac. A edição da loja não envia esses dados ao desenvolvedor nem usa publicidade, rastreamento ou análise de uso.
+
+O app lê os arquivos que você abre e as referências locais nas pastas autorizadas. Anotações de uma pasta são gravadas separadamente nessa pasta. Uma revisão manual pode ser exportada ao destino que você escolher.
+
+O MCP é opcional. O app guarda a credencial nas Chaves do macOS e aceita conexões autenticadas somente neste Mac. O cliente envia snapshots e recebe os resultados da revisão. O agente pode tratar esses dados segundo as próprias políticas e configurações.
+
+O navegador do Mac processa os links externos que você abre. Por padrão, a edição da loja carrega somente imagens locais autorizadas. Para dúvidas, acesse a [página do Markdown Review](https://sisconeto.tech/markdown-review/). A política também pode ser aberta nas Configurações do app.

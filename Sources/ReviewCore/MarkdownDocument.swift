@@ -11,9 +11,10 @@ public struct ReviewSnapshot: Codable {
     let format: ReviewInput.Format?
     let language: String?
     let firstLine: Int?
+    let blocksRemoteImages: Bool?
 
     init(url: URL, bytes: Data?, inlineTitle: String?, format: ReviewInput.Format,
-         language: String?, firstLine: Int?, imageByteLimit: Int, imageRoot: URL? = nil,
+         language: String?, firstLine: Int?, imageByteLimit: Int, imageRoot: URL? = nil, blocksRemoteImages: Bool? = nil,
          resolve: (String) -> SourceReference?) throws {
         let input = try MarkdownInput(url: url, bytes: bytes)
         let images = ImageLibrary(directory: url.deletingLastPathComponent(), byteLimit: imageByteLimit, root: imageRoot)
@@ -27,7 +28,7 @@ public struct ReviewSnapshot: Codable {
         }
         func collect(_ node: Markup) {
             if let image = node as? Image {
-                if let path = image.source, let data = images.embed(path) { embedded[path] = data }
+                if imageByteLimit > 0, let path = image.source, let data = images.embed(path) { embedded[path] = data }
                 return
             }
             if let link = node as? Link {
@@ -55,7 +56,28 @@ public struct ReviewSnapshot: Codable {
         self.format = format == .markdown ? nil : format
         self.language = language
         self.firstLine = firstLine
+        self.blocksRemoteImages = blocksRemoteImages
     }
+
+    public var identity: DocumentIdentity {
+        DocumentIdentity(path: path, bytes: bytes, title: inlineTitle, format: format,
+                         language: language, firstLine: firstLine)
+    }
+
+    /// Creates a document entirely from supplied bytes. The identity is an opaque label.
+    public init(agentIdentity: String, title: String, text: String, format: ReviewInput.Format, language: String?) {
+        path = agentIdentity
+        inlineTitle = title
+        bytes = Data(text.utf8)
+        localImages = [:]
+        references = nil
+        plainSource = nil
+        self.format = format
+        self.language = language
+        firstLine = nil
+        blocksRemoteImages = true
+    }
+
 }
 
 public struct MarkdownDocument {
@@ -75,13 +97,13 @@ public struct MarkdownDocument {
     private let targets: [String: ReviewTarget]
 
     public init(snapshot: ReviewSnapshot, codeReview: Bool = false, localLinks: Bool = false) throws {
-        let url = URL(fileURLWithPath: snapshot.path)
+        let url = snapshot.inlineTitle == nil ? URL(fileURLWithPath: snapshot.path) : URL(fileURLWithPath: "/snapshot")
         let input = try MarkdownInput(url: url, bytes: snapshot.bytes)
         format = snapshot.format ?? (snapshot.plainSource == true ? .code : .markdown)
-        identity = DocumentIdentity(path: snapshot.path, bytes: input.bytes, title: snapshot.inlineTitle,
-                                    format: snapshot.format, language: snapshot.language, firstLine: snapshot.firstLine)
+        identity = snapshot.identity
         let renderer = DocumentRenderer(source: input.source, codeReview: codeReview,
                                         references: snapshot.references ?? [:], localLinks: localLinks,
+                                        allowsRemoteImages: snapshot.blocksRemoteImages != true,
                                         localImage: { snapshot.localImages[$0] })
         if format == .markdown {
             let metadata = input.frontMatter.map(renderer.renderFrontMatter) ?? ""
@@ -188,7 +210,10 @@ private final class DocumentRenderer {
     private(set) var sections: [MarkdownDocument.Section] = []
     private(set) var codeReviewItems: [CodeReviewItem] = []
 
+    private let allowsRemoteImages: Bool
+
     init(source: String, codeReview: Bool, references: [String: SourceReference], localLinks: Bool,
+         allowsRemoteImages: Bool,
          localImage: @escaping (String) -> String?) {
         bytes = Array(source.utf8)
         var offsets = [0]
@@ -201,6 +226,7 @@ private final class DocumentRenderer {
         self.codeReview = codeReview
         self.references = references
         self.localLinks = localLinks
+        self.allowsRemoteImages = allowsRemoteImages
         self.localImage = localImage
     }
 
@@ -441,7 +467,7 @@ private final class DocumentRenderer {
     }
 
     private func imageURL(_ source: String) -> String? {
-        if let url = URL(string: source), url.scheme?.lowercased() == "https", url.host != nil {
+        if allowsRemoteImages, let url = URL(string: source), url.scheme?.lowercased() == "https", url.host != nil {
             return url.absoluteString
         }
         return localImage(source)

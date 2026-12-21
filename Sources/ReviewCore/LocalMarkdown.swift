@@ -17,17 +17,20 @@ public struct LocalMarkdown {
     }
 
     public enum Failure: LocalizedError {
-        case destinationMissing, unsupportedLink, sectionMissing
+        case destinationMissing, unsupportedLink, sectionMissing, folderAuthorizationRequired
 
         public var errorDescription: String? {
             switch self {
             case .destinationMissing: "O arquivo Markdown de destino não foi encontrado."
             case .unsupportedLink: "Este tipo de link não pode ser aberto."
+            case .folderAuthorizationRequired: "Use Abrir pasta ou arquivo… para autorizar a pasta e acessar referências ou anotações locais."
             case .sectionMissing: "A seção de destino não foi encontrada."
             }
         }
     }
 
+    private let requiresFolderAuthorization: Bool
+    public var permitsNotes: Bool { !requiresFolderAuthorization || root != nil }
     public let root: URL?
     public let nodes: [Node]
     public let initialFile: URL?
@@ -40,7 +43,8 @@ public struct LocalMarkdown {
         (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
     }
 
-    public init(folder: URL) throws {
+    public init(folder: URL, restrictToAuthorizedFiles: Bool = false) throws {
+        requiresFolderAuthorization = restrictToAuthorizedFiles
         let root = Self.canonical(folder)
         self.root = root
         nodes = try Self.enumerate(root)
@@ -48,7 +52,8 @@ public struct LocalMarkdown {
             ?? nodes.first?.firstFile
     }
 
-    public init(files: [URL]) {
+    public init(files: [URL], restrictToAuthorizedFiles: Bool = false) {
+        requiresFolderAuthorization = restrictToAuthorizedFiles
         root = nil
         var seen = Set<URL>()
         let files = files.map(Self.canonical).filter { seen.insert($0).inserted }
@@ -60,11 +65,12 @@ public struct LocalMarkdown {
 
     public func read(_ file: URL) throws -> MarkdownDocument {
         let resolved = Self.canonical(file)
+        if !permitsNotes, !nodes.contains(where: { $0.url == resolved }) { throw Failure.folderAuthorizationRequired }
         guard Self.contains(resolved, in: boundary(for: file)),
               Self.isMarkdownFile(resolved) else { throw Failure.destinationMissing }
         let snapshot = try ReviewSnapshot(url: resolved, bytes: nil, inlineTitle: nil, format: .markdown,
-                                          language: nil, firstLine: nil, imageByteLimit: 24_000_000,
-                                          imageRoot: boundary(for: file)) { _ in nil }
+                                          language: nil, firstLine: nil, imageByteLimit: permitsNotes ? 24_000_000 : 0,
+                                          imageRoot: boundary(for: file), blocksRemoteImages: requiresFolderAuthorization) { _ in nil }
         return try MarkdownDocument(snapshot: snapshot, localLinks: true)
     }
 
@@ -96,20 +102,29 @@ public struct LocalMarkdown {
             ? URL(fileURLWithPath: path)
             : file.deletingLastPathComponent().appendingPathComponent(path)
         let resolved = Self.canonical(candidate)
-        let boundary = boundary(for: file)
-        let externalFragment: String?
-        if isLocalLine, let line {
-            let end = reference?.lastLine.map { "-L\($0)" } ?? ""
-            externalFragment = "L\(line)\(end)"
+        let target: URL
+        if !permitsNotes {
+            guard nodes.contains(where: { $0.url == resolved }) else { throw Failure.folderAuthorizationRequired }
+            guard Self.isMarkdownFile(resolved) else { throw Failure.destinationMissing }
+            target = resolved
         } else {
-            externalFragment = fragment
-        }
-        if !Self.contains(resolved, in: boundary) {
-            return .outside(resolved, fragment: externalFragment)
-        }
-        let target = try localFile(at: resolved)
-        if !Self.contains(target, in: boundary) {
-            return .outside(target, fragment: externalFragment)
+            let boundary = boundary(for: file)
+            let externalFragment: String?
+            if isLocalLine, let line {
+                let end = reference?.lastLine.map { "-L\($0)" } ?? ""
+                externalFragment = "L\(line)\(end)"
+            } else {
+                externalFragment = fragment
+            }
+            if !Self.contains(resolved, in: boundary) {
+                if requiresFolderAuthorization { throw Failure.folderAuthorizationRequired }
+                return .outside(resolved, fragment: externalFragment)
+            }
+            target = try localFile(at: resolved)
+            if !Self.contains(target, in: boundary) {
+                if requiresFolderAuthorization { throw Failure.folderAuthorizationRequired }
+                return .outside(target, fragment: externalFragment)
+            }
         }
         return .document(target, section: isLocalLine ? nil : fragment,
                          firstLine: isLocalLine ? line : nil, lastLine: isLocalLine ? reference?.lastLine : nil)
