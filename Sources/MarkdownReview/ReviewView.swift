@@ -920,6 +920,7 @@ private struct TargetPreview: View {
 
 struct WelcomeView: View {
     let open: () -> Void
+    let openPullRequest: () -> Void
     @State private var scope: SetupScope = .project
     @State private var copied = false
 
@@ -961,6 +962,9 @@ struct WelcomeView: View {
                 Button("Abrir…", systemImage: "folder", action: open)
                     .buttonStyle(ReviewButtonStyle())
             }
+
+            Button("Revisar Pull Request…", systemImage: "arrow.triangle.pull", action: openPullRequest)
+                .buttonStyle(ReviewButtonStyle())
 
             Divider()
 

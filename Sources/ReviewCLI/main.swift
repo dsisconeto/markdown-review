@@ -53,10 +53,7 @@ func stderr(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
 
-func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: String?,
-            readOnly: Bool, documentsJSON: Bool, interactionJSON: Bool, format: ReviewInput.Format?,
-            language: String?, firstLine: Int?, live: Bool) throws -> Int32 {
-    let files = FileManager.default
+func applicationBundle() throws -> (URL, Bundle) {
     let environment = ProcessInfo.processInfo.environment
     let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0]))
         .resolvingSymlinksInPath()
@@ -69,6 +66,40 @@ func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: 
     guard let bundle = Bundle(url: app), bundle.executableURL != nil else {
         throw CLIError("App não encontrado em \(app.path). Rode ./build.sh ou defina MARKDOWN_REVIEW_APP.")
     }
+    return (app, bundle)
+}
+
+func openPullRequest(_ launch: PullRequestLaunch) throws {
+    let (app, bundle) = try applicationBundle()
+    guard bundle.object(forInfoDictionaryKey: "MarkdownReviewPullRequest") as? Bool == true else {
+        throw CLIError("Atualize o app Markdown Review para usar --pr.")
+    }
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(PullRequestLaunch.directoryPrefix + UUID().uuidString)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    do {
+        let request = directory.appendingPathComponent(PullRequestLaunch.filename)
+        try JSONEncoder().encode(launch).write(to: request, options: .atomic)
+        let opener = Process()
+        opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        opener.arguments = ["-a", app.path, request.path]
+        opener.standardOutput = FileHandle.standardError
+        try opener.run()
+        opener.waitUntilExit()
+        guard opener.terminationStatus == 0 else {
+            throw CLIError("O macOS não conseguiu abrir a janela de revisão do Pull Request.")
+        }
+    } catch {
+        try? files.removeItem(at: directory)
+        throw error
+    }
+}
+
+func review(paths: [String], codeReview: Bool, sourceRoot: String?, stdinTitle: String?,
+            readOnly: Bool, documentsJSON: Bool, interactionJSON: Bool, format: ReviewInput.Format?,
+            language: String?, firstLine: Int?, live: Bool) throws -> Int32 {
+    let files = FileManager.default
+    let (app, bundle) = try applicationBundle()
     if live, bundle.object(forInfoDictionaryKey: "MarkdownReviewLive") as? Bool != true {
         throw CLIError("Este bundle do Markdown Review precisa ser atualizado para usar --live.")
     }
@@ -201,9 +232,15 @@ if args == ["--help"] || args == ["-h"] {
          markdown-review [--source-root PASTA] --interaction-json
          markdown-review --live [--source-root PASTA] -- ARQUIVO.md [OUTRO.md ...]
          markdown-review --live-update SESSÃO ID [--message MENSAGEM]
+         markdown-review --pr URL [--project PASTA]
          markdown-review --help
 
     Solicita revisão humana de código, texto ou Markdown na sessão gráfica atual do macOS.
+
+    Revisão manual de Pull Request do GitHub
+      markdown-review --pr https://github.com/owner/repo/pull/123 --project ~/projetos/repo
+      Sem --project, usa a pasta atual. Use gh auth login para autenticar.
+      O comando abre a janela e retorna. O envio da revisão é feito na janela.
 
     Fluxo para agentes
       1. Passe todos os arquivos em um único comando, entre aspas se houver espaços.
@@ -321,6 +358,25 @@ if args.first == "--live-update" {
           let id = UUID(uuidString: args[2]) else { usage() }
     do {
         try publishUpdate(session: args[1], id: id, message: args.count == 5 ? args[4] : nil)
+        exit(0)
+    } catch {
+        stderr("markdown-review: \(error.localizedDescription)")
+        exit(1)
+    }
+}
+
+if args.first == "--pr" {
+    guard args.count == 2 || (args.count == 4 && args[2] == "--project"), !args[1].hasPrefix("--") else { usage() }
+    let launch: PullRequestLaunch
+    do {
+        let folder = args.count == 4 ? (args[3] as NSString).expandingTildeInPath : FileManager.default.currentDirectoryPath
+        launch = try PullRequestLaunch(link: args[1], folder: URL(fileURLWithPath: folder, isDirectory: true))
+    } catch {
+        stderr("markdown-review: \(error.localizedDescription)")
+        exit(64)
+    }
+    do {
+        try openPullRequest(launch)
         exit(0)
     } catch {
         stderr("markdown-review: \(error.localizedDescription)")

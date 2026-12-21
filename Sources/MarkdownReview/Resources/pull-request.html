@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline';">
+<style>
+  html { color: #242018; background: #fbfaf7; font: 13px/1.65 ui-monospace, monospace; }
+  body { margin: 0; }
+  main { min-width: max-content; }
+  .line { display: grid; grid-template-columns: 4ch 4ch 3ch 1fr; min-height: 21px; align-items: baseline; }
+  .line > span { white-space: pre; }
+  .line:hover { background-color: #f2ede5; }
+  .addition { background: #e9f4ed; color: #183e28; }
+  .removal { background: #faedea; color: #52261d; }
+  .full-addition { border-left: 3px solid #39835b; }
+  .full-removal { border-left: 3px solid #ad513f; }
+  .hunk, .gap { padding: 4px 12px; color: #625b4c; background: #f1eee6; border-block-end: 1px solid #ddd8ce; }
+  .gap { cursor: pointer; }
+  .number { color: #6b6357; text-align: right; user-select: none; }
+  .gutter { text-align: center; user-select: none; }
+  .focused { outline: 1px solid #bd7d52; outline-offset: -1px; }
+  button { color: #943921; font: inherit; padding: 0 2px; border: 0; background: transparent; cursor: pointer; }
+  button:hover { color: #5d1a09; }
+  code { margin-inline-start: 7px; white-space: pre; min-height: 1em; }
+  .symbol { cursor: text; }
+  .command .symbol:hover { color: #1a5085; text-decoration: underline; cursor: pointer; }
+  .thread { white-space: pre-wrap; max-width: min(700px, 70vw); padding: 10px; margin: 8px 0 8px 5ch; border: 1px solid #ded7c8; border-radius: 8px; background: #fffdf9; font: 13px/1.4 system-ui; }
+  .hljs-keyword,.hljs-type { color: #743784; }
+  .hljs-string { color: #935336; }
+  .hljs-title,.hljs-built_in { color: #245387; }
+  .hljs-comment { color: #686259; font-style: italic; }
+  .hljs-number,.hljs-literal { color: #995520; }
+  menu { position: fixed; margin: 0; padding: 4px; background: #fffdf9; border: 1px solid #ded7c8; border-radius: 8px; z-index: 1; box-shadow: 0 4px 10px #33251926; }
+  menu button { display: block; width: 100%; padding: 4px 8px; text-align: left; color: #242018; font-family: system-ui; }
+  menu button:hover { background: #f2ede5; }
+</style>
+</head>
+<body><main></main><menu hidden></menu>
+<script src="highlight.min.js"></script>
+<script src="highlight-extra.min.js"></script>
+<script src="pull-request.js"></script>
+</body>
+</html>
