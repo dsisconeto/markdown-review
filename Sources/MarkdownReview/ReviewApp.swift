@@ -18,6 +18,8 @@ struct ReviewApp {
 private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var windows: [ObjectIdentifier: ReviewWindow] = [:]
     private var readers: [ObjectIdentifier: LocalReaderWindow] = [:]
+    private var pullRequests: [String: PullRequestWindow] = [:]
+    private var closingPullRequests: [UUID: Task<Void, Never>] = [:]
     private var welcome: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) { installMenu() }
@@ -27,12 +29,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        if windows.isEmpty && readers.isEmpty { showWelcome() }
+        if windows.isEmpty && readers.isEmpty && pullRequests.isEmpty { showWelcome() }
         return true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows && windows.isEmpty && readers.isEmpty { showWelcome() }
+        if !hasVisibleWindows && windows.isEmpty && readers.isEmpty && pullRequests.isEmpty { showWelcome() }
         return true
     }
 
@@ -41,20 +43,107 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         let documents = urls.filter { $0.pathExtension != ReviewRequest.fileExtension }
         var success = documents.isEmpty || open(documents)
         for request in urls where request.pathExtension == ReviewRequest.fileExtension {
-            if !open([request]) { success = false }
+            if request.lastPathComponent == PullRequestLaunch.filename {
+                if !openPullRequestLaunch(request) { success = false }
+            } else if !open([request]) { success = false }
         }
         sender.reply(toOpenOrPrint: success ? .success : .failure)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard windows.values.allSatisfy({ $0.session.approveClosing() }),
-              readers.values.allSatisfy({ $0.reader.approveClosing() }) else { return .terminateCancel }
+              readers.values.allSatisfy({ $0.reader.approveClosing() }),
+              pullRequests.values.allSatisfy({ $0.session.prepareClose() }) else { return .terminateCancel }
         windows.values.forEach { $0.session.notifyCancellation() }
+        if !pullRequests.isEmpty || !closingPullRequests.isEmpty {
+            Task {
+                for controller in pullRequests.values { await controller.session.close() }
+                for task in closingPullRequests.values { await task.value }
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
         sender.setActivationPolicy(.accessory)
         return .terminateNow
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        pullRequests.isEmpty && closingPullRequests.isEmpty
+    }
+
+    @objc private func choosePullRequest() {
+        let prompt = NSAlert()
+        prompt.messageText = "Revisar Pull Request"
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 105))
+        let folderTitle = NSTextField(labelWithString: "Pasta do projeto local")
+        folderTitle.frame = NSRect(x: 0, y: 82, width: 420, height: 20)
+        let folder = NSTextField(frame: NSRect(x: 0, y: 54, width: 310, height: 23))
+        folder.placeholderString = "/caminho/do/projeto"
+        let target = FolderPicker(field: folder)
+        let browse = NSButton(title: "Escolher…", target: target, action: #selector(FolderPicker.choose))
+        browse.frame = NSRect(x: 316, y: 54, width: 104, height: 23)
+        let linkTitle = NSTextField(labelWithString: "Link do Pull Request")
+        linkTitle.frame = NSRect(x: 0, y: 27, width: 420, height: 20)
+        let link = NSTextField(frame: NSRect(x: 0, y: 0, width: 420, height: 23))
+        link.placeholderString = "https://github.com/owner/repo/pull/123"
+        [folderTitle, folder, browse, linkTitle, link].forEach { accessory.addSubview($0) }
+        prompt.accessoryView = accessory
+        prompt.addButton(withTitle: "Abrir")
+        prompt.addButton(withTitle: "Cancelar")
+        withExtendedLifetime(target) {
+            guard prompt.runModal() == .alertFirstButtonReturn else { return }
+            do {
+                let launch = try PullRequestLaunch(link: link.stringValue,
+                                                   folder: URL(fileURLWithPath: (folder.stringValue as NSString).expandingTildeInPath))
+                showPullRequest(launch)
+            } catch { NSAlert(error: error).runModal() }
+        }
+    }
+
+    private func openPullRequestLaunch(_ url: URL) -> Bool {
+        let directory = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        guard directory.deletingLastPathComponent().path == temp.path,
+              directory.lastPathComponent.hasPrefix(PullRequestLaunch.directoryPrefix),
+              UUID(uuidString: String(directory.lastPathComponent.dropFirst(PullRequestLaunch.directoryPrefix.count))) != nil else {
+            return false
+        }
+        do {
+            let decoded = try JSONDecoder().decode(PullRequestLaunch.self, from: Data(contentsOf: url))
+            try? FileManager.default.removeItem(at: directory)
+            showPullRequest(try PullRequestLaunch(link: decoded.link, folder: decoded.folder))
+            return true
+        } catch {
+            NSAlert(error: error).runModal()
+            return false
+        }
+    }
+
+    private func showPullRequest(_ launch: PullRequestLaunch) {
+        let id = launch.link.lowercased()
+        if let controller = pullRequests[id] {
+            controller.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let controller = PullRequestWindow(launch: launch)
+        controller.didClose = { [weak self, weak controller] in
+            guard let self, let controller else { return }
+            let token = UUID()
+            let task = Task { @MainActor in
+                await controller.session.close()
+                self.closingPullRequests.removeValue(forKey: token)
+                if NSApp.windows.allSatisfy({ !$0.isVisible }), self.pullRequests.isEmpty { NSApp.terminate(nil) }
+            }
+            self.closingPullRequests[token] = task
+            self.pullRequests.removeValue(forKey: id)
+        }
+        pullRequests[id] = controller
+        NSApp.activate()
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        welcome?.close()
+        welcome = nil
+    }
 
     @objc private func chooseFile() { chooseFiles(review: false) }
 
@@ -105,6 +194,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             return session?.search.results.isEmpty == false
         }
         if menuItem.action == #selector(commentOnSelection) {
+            if let pr = (NSApp.keyWindow?.windowController as? PullRequestWindow)?.session {
+                return pr.selecting != nil && pr.cursor?.external == nil
+            }
             if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
                 return reader.activeFile?.commentSelection != nil
             }
@@ -125,7 +217,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     @objc private func commentOnSelection() {
-        if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
+        if let pr = (NSApp.keyWindow?.windowController as? PullRequestWindow)?.session {
+            pr.createComment()
+        } else if let reader = (NSApp.keyWindow?.windowController as? LocalReaderWindow)?.reader {
             reader.activeFile?.commentSelection?()
         } else {
             (NSApp.keyWindow?.windowController as? ReviewWindow)?.session.activeFile?.commentSelection?()
@@ -275,7 +369,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         window.titleVisibility = .hidden
         window.appearance = NSAppearance(named: .aqua)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: WelcomeView(open: { [weak self] in self?.chooseFile() }))
+        window.contentView = NSHostingView(rootView: WelcomeView(open: { [weak self] in self?.chooseFile() },
+                                                                 openPullRequest: { [weak self] in self?.choosePullRequest() }))
         window.center()
         window.makeKeyAndOrderFront(nil)
         welcome = window
@@ -292,6 +387,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         let file = NSMenu(title: "Arquivo")
         add(file, "Abrir…", #selector(chooseFile), "o")
         add(file, "Revisar arquivos…", #selector(chooseReviewFiles), "")
+        add(file, "Revisar Pull Request…", #selector(choosePullRequest), "")
         add(file, "Revisar texto copiado", #selector(reviewCopiedText), "")
         add(file, "Revisar código copiado…", #selector(reviewCopiedCode), "")
         add(file, "Ler texto copiado", #selector(readCopiedText), "")
@@ -404,5 +500,44 @@ private final class LocalReaderWindow: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { nil }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { reader.approveClosing() }
+    func windowWillClose(_ notification: Notification) { didClose?() }
+}
+
+
+@MainActor
+private final class FolderPicker: NSObject {
+    let field: NSTextField
+    init(field: NSTextField) { self.field = field }
+
+    @objc func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.prompt = "Escolher"
+        if panel.runModal() == .OK, let url = panel.url { field.stringValue = url.path }
+    }
+}
+
+@MainActor
+private final class PullRequestWindow: NSWindowController, NSWindowDelegate {
+    let session: PullRequestSession
+    var didClose: (() -> Void)?
+
+    init(launch: PullRequestLaunch) {
+        session = PullRequestSession(launch)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        super.init(window: window)
+        window.title = "Revisar Pull Request"
+        window.minSize = NSSize(width: 900, height: 500)
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = NSHostingView(rootView: PullRequestView(session: session))
+        window.delegate = self
+        window.center()
+    }
+
+    required init?(coder: NSCoder) { nil }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { session.prepareClose() }
     func windowWillClose(_ notification: Notification) { didClose?() }
 }

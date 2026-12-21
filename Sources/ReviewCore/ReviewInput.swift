@@ -77,7 +77,7 @@ public struct ReviewInput: Decodable {
         return language
     }
 
-    private static func language(for name: String) -> String? {
+    public static func language(for name: String) -> String? {
         let lower = name.lowercased()
         if lower == "makefile" { return "makefile" }
         if lower == "dockerfile" { return "dockerfile" }

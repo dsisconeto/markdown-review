@@ -36,6 +36,29 @@ No Finder, clique em um arquivo `.md`, `.markdown` ou `.mdown` com o botão dire
 
 O botão **Comentários** abre o painel das suas anotações. Selecione texto e use **Comentar seleção**, ou use o **+** ao lado de um bloco. O primeiro salvamento cria `.markdown-review.json` na raiz do curso ou na pasta do arquivo aberto individualmente. Reabra a mesma raiz para voltar às anotações do curso. Se compartilhar ou versionar a pasta, esse JSON pode expor as anotações. Os arquivos originais ficam intactos, e as sessões de revisão manual ou pela CLI guardam seus comentários separadamente.
 
+## Revisar Pull Requests do GitHub
+
+Abra **Arquivo → Revisar Pull Request…**, selecione a pasta local do repositório e informe o link do PR. Também é possível abrir pelo Terminal.
+
+```sh
+gh auth login
+markdown-review --pr https://github.com/owner/repo/pull/123 --project ~/projetos/repo
+```
+
+Sem `--project`, o app usa a pasta atual. A CLI retorna após encaminhar a abertura da janela. O app usa Git e a sessão autenticada do GitHub CLI (`gh`) e abre o commit alvo em um worktree temporário separado. Fechar a janela remove essa cópia.
+
+Alterne entre **PR** e **Projeto** na barra lateral e entre **Diff do PR** e **Arquivo completo** no documento. Use o **+** na margem ou **Comentar seleção** no menu **Editar** para adicionar um rascunho. Selecione várias linhas do mesmo lado do diff para comentar um intervalo. Notas em linhas fora do diff entram no comentário geral. Em **Enviar revisão**, escolha salvar uma revisão pendente no GitHub ou publicar agora. O app salva os rascunhos no suporte local do aplicativo por repositório, PR e commit. Se o commit mudar, atualize a sessão e use **Recuperar rascunhos…** para importar os comentários do commit anterior. Confira as linhas na nova versão antes de enviar.
+
+Para navegação semântica em Go, instale Go e `gopls`.
+
+```sh
+go install golang.org/x/tools/gopls@latest
+```
+
+Quando o servidor estiver pronto, use ⌘+clique para ir à definição e o menu de contexto para referências, implementações, documentação e hierarquia de chamadas. A barra lateral lista os símbolos do arquivo. Use ⌘P para localizar arquivos, ⇧⌘O para símbolos do projeto e ⌘[ / ⌘] para voltar e avançar. O app permite consultar definições na biblioteca padrão ou no cache de módulos Go em modo de leitura.
+
+A integração semântica usa JSON-RPC 2.0 sobre stdio em `ReviewCore`. Para adicionar um provedor, declare seu `LanguageServerSpec` em `LanguageServerRegistry` com a linguagem, extensões, marcadores, comando, ambiente e raízes de biblioteca autorizadas. A janela oferece os recursos que o servidor anuncia na inicialização.
+
 ## Integração com agentes
 
 No Codex com a [skill markdown-review](Packaging/skills/markdown-review/SKILL.md) instalada e a CLI no `PATH`, peça **“Use markdown-review para eu revisar plano.md.”**
