@@ -7,23 +7,29 @@ struct PullRequestCanvas: NSViewRepresentable {
 
     func makeCoordinator() -> Bridge { Bridge(session) }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> ReviewWebCanvas {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(context.coordinator, name: "pullRequest")
-        let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        if let url = Bundle.module.url(forResource: "pull-request", withExtension: "html") {
-            view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        let canvas = ReviewWebCanvas(configuration: config, lightBackground: 0xfbfaf7)
+        let webView = canvas.webView
+        context.coordinator.canvas = canvas
+        webView.navigationDelegate = context.coordinator
+        if let url = Bundle.module.url(forResource: "pull-request", withExtension: "html"),
+           webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) != nil {
+            return canvas
         }
-        return view
+        canvas.showLoadFailure()
+        return canvas
     }
 
-    func updateNSView(_ view: WKWebView, context: Context) { context.coordinator.render(in: view) }
+    func updateNSView(_ canvas: ReviewWebCanvas, context: Context) {
+        context.coordinator.render(in: canvas.webView)
+    }
 
-    static func dismantleNSView(_ view: WKWebView, coordinator: Bridge) {
-        view.configuration.userContentController.removeScriptMessageHandler(forName: "pullRequest")
-        view.navigationDelegate = nil
+    static func dismantleNSView(_ canvas: ReviewWebCanvas, coordinator: Bridge) {
+        canvas.webView.configuration.userContentController.removeScriptMessageHandler(forName: "pullRequest")
+        canvas.webView.navigationDelegate = nil
     }
 
     @MainActor
@@ -53,6 +59,7 @@ struct PullRequestCanvas: NSViewRepresentable {
             let capabilities: [String]
         }
 
+        weak var canvas: ReviewWebCanvas?
         let session: PullRequestSession
         private var ready = false
         private var last: Data?
@@ -62,6 +69,20 @@ struct PullRequestCanvas: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
             render(in: webView)
+            canvas?.revealAfterPaint()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            canvas?.showLoadFailure()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            canvas?.showLoadFailure()
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            ready = false
+            canvas?.showLoadFailure()
         }
 
         func render(in webView: WKWebView) {

@@ -68,7 +68,7 @@ struct DocumentCanvas: NSViewRepresentable {
         Coordinator(file: file, widthMode: widthMode, reader: reader, openReference: openReference)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> ReviewWebCanvas {
         let html = file.document.html
         let hasDiagrams = html.contains("data-kind=\"mermaid\"")
         let configuration = WKWebViewConfiguration()
@@ -91,6 +91,12 @@ struct DocumentCanvas: NSViewRepresentable {
             ))
         }
         configuration.websiteDataStore = .nonPersistent()
+        // Remote images can outlive the document's own HTML and styles.
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.webkit.messageHandlers.documentReady.postMessage(null)",
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "documentReady")
         configuration.userContentController.add(context.coordinator, name: "fileReferences")
         if reader != nil {
             configuration.userContentController.add(context.coordinator, name: "readerLinks")
@@ -99,9 +105,10 @@ struct DocumentCanvas: NSViewRepresentable {
         if commentsEnabled {
             configuration.userContentController.add(context.coordinator, name: "anchors")
         }
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let canvas = ReviewWebCanvas(configuration: configuration, lightBackground: 0xfcfbf8)
+        let webView = canvas.webView
+        context.coordinator.canvas = canvas
         webView.navigationDelegate = context.coordinator
-        webView.underPageBackgroundColor = NSColor(red: 252 / 255, green: 251 / 255, blue: 248 / 255, alpha: 1)
         webView.allowsLinkPreview = false
         if receiveSearchIndex != nil {
             file.focusDocument = { [weak webView] in
@@ -132,12 +139,15 @@ struct DocumentCanvas: NSViewRepresentable {
                 commentsEnabled: commentsEnabled,
                 widthMode: widthMode
             )
-            webView.loadHTMLString(content, baseURL: nil)
+            if webView.loadHTMLString(content, baseURL: nil) == nil { canvas.showLoadFailure() }
+        } else {
+            canvas.showLoadFailure()
         }
-        return webView
+        return canvas
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ canvas: ReviewWebCanvas, context: Context) {
+        let webView = canvas.webView
         context.coordinator.updateWidthMode(widthMode, in: webView)
         context.coordinator.updateReader(reader, in: webView)
         context.coordinator.update(saved: saved, active: active, jumpRequest: jumpRequest,
@@ -145,15 +155,19 @@ struct DocumentCanvas: NSViewRepresentable {
         context.coordinator.updateSearch(search, request: searchRequest, receive: receiveSearchIndex, in: webView)
     }
 
-    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    static func dismantleNSView(_ canvas: ReviewWebCanvas, coordinator: Coordinator) {
+        let webView = canvas.webView
+        webView.navigationDelegate = nil
         coordinator.stopSearch()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "anchors")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "documentReady", contentWorld: .defaultClient)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "fileReferences")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerLinks")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerScroll")
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        weak var canvas: ReviewWebCanvas?
         weak var file: ReviewFile?
         private let openReference: (SourceReference) -> Void
         private var saved: [CanvasTarget] = []
@@ -181,6 +195,10 @@ struct DocumentCanvas: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame else { return }
+            if message.name == "documentReady" {
+                canvas?.revealAfterPaint()
+                return
+            }
             if message.name == "readerLinks",
                let request = message.body as? [String: Any],
                let link = request["link"] as? String, let scroll = request["scroll"] as? Double {
@@ -212,6 +230,20 @@ struct DocumentCanvas: NSViewRepresentable {
             }
             paintSearch(in: webView, jump: searchState.reveal != nil)
             collectSearchIndex(in: webView)
+            canvas?.revealAfterPaint()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            canvas?.showLoadFailure()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            canvas?.showLoadFailure()
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            ready = false
+            canvas?.showLoadFailure()
         }
 
         func updateWidthMode(_ mode: MarkdownWidthMode, in webView: WKWebView) {

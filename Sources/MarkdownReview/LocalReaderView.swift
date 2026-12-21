@@ -7,8 +7,8 @@ struct LocalReaderView: View {
     let open: () -> Void
     let openOutside: (URL, String?) -> Void
 
-    private let panel = Color(red: 0.967, green: 0.951, blue: 0.930)
-    private let accent = Color(red: 0.61, green: 0.23, blue: 0.12)
+    private let panel = ReviewPalette.color(light: 0xf7f3ed, dark: 0x302d2a)
+    private let accent = ReviewPalette.color(light: 0x9c3b1f, dark: 0xffa384)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,7 +41,7 @@ struct LocalReaderView: View {
                 }
             }
         }
-        .background(Color(red: 0.988, green: 0.984, blue: 0.973))
+        .background(ReviewPalette.paper)
         .tint(accent)
         .alert("Markdown Review", isPresented: Binding(
             get: { reader.message != nil }, set: { if !$0 { reader.message = nil } }
@@ -215,9 +215,13 @@ struct LocalReaderView: View {
                 Button("Copiar") { copy(file.draftText) }
                     .disabled(file.draftText.isEmpty)
                 Spacer()
-                Button("Salvar") { _ = reader.save(file) }
-                    .disabled(!file.canSaveDraft)
-                    .buttonStyle(.borderedProminent)
+                Button {
+                    _ = reader.save(file)
+                } label: {
+                    ProminentActionLabel(title: "Salvar")
+                }
+                .disabled(!file.canSaveDraft)
+                .buttonStyle(.borderedProminent)
             }
         }
     }
@@ -256,7 +260,7 @@ struct LocalReaderView: View {
             }
         }
         .padding(10)
-        .background(.white, in: RoundedRectangle(cornerRadius: 7))
+        .background(ReviewPalette.surface, in: RoundedRectangle(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(accent.opacity(file.selectedID == entry.id ? 0.45 : 0.13)))
     }
 

@@ -23,7 +23,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     private var welcome: NSWindow?
     private var settings: NSWindow?
 
-    func applicationWillFinishLaunching(_ notification: Notification) { installMenu() }
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = ReviewAppearance(defaults: .standard).appKitAppearance
+        installMenu()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate()
@@ -368,7 +371,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         )
         window.title = "Markdown Review"
         window.titleVisibility = .hidden
-        window.appearance = NSAppearance(named: .aqua)
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.contentView = NSHostingView(rootView: WelcomeView(
@@ -388,11 +390,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
 
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 410),
+            contentRect: NSRect(x: 0, y: 0, width: 560, height: 456),
             styleMask: [.titled, .closable], backing: .buffered, defer: false
         )
         window.title = "Configurações"
-        window.appearance = NSAppearance(named: .aqua)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: AgentSettingsView())
         window.delegate = self
@@ -488,7 +489,6 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.minSize = formOnly ? NSSize(width: 480, height: 360)
             : NSSize(width: hasSidebar ? 978 : 795, height: 490)
-        window.appearance = NSAppearance(named: .aqua)
         window.contentView = NSHostingView(rootView: ReviewView(
             session: session, open: open,
             finish: { [weak session, weak window] in session?.finish(in: window) },
@@ -524,7 +524,6 @@ private final class LocalReaderWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = reader.title
         window.minSize = NSSize(width: 900, height: 490)
-        window.appearance = NSAppearance(named: .aqua)
         window.contentView = NSHostingView(rootView: LocalReaderView(reader: reader, open: open, openOutside: openOutside))
         window.delegate = self
         window.center()
@@ -564,7 +563,6 @@ private final class PullRequestWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = "Revisar Pull Request"
         window.minSize = NSSize(width: 900, height: 500)
-        window.appearance = NSAppearance(named: .aqua)
         window.contentView = NSHostingView(rootView: PullRequestView(session: session))
         window.delegate = self
         window.center()
