@@ -106,6 +106,22 @@ public struct PullRequestDraft: Codable, Equatable, Identifiable, Sendable {
         self.excerpt = excerpt
         self.body = body
     }
+
+    public func reconciled(against diff: PullRequestDiff?) -> Self {
+        guard let side else { return self }
+        let first = start ?? line
+        if let diff, diff.allows(side: side, end: line, start: start),
+           let hunk = diff.hunks.first(where: { $0.lines.contains { $0.number(on: side) == first } }) {
+            let current = hunk.lines.filter {
+                $0.number(on: side).map { first ... line ~= $0 } ?? false
+            }.map(\.text).joined(separator: "\n")
+            if current == excerpt { return self }
+        }
+        var note = Self(path: path, start: start, line: line, side: nil, excerpt: excerpt, body: body)
+        note.id = id
+        return note
+    }
+
 }
 
 public enum PullRequestReviewEvent: String, Sendable {

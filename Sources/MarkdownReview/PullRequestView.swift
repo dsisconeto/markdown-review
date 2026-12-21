@@ -21,6 +21,19 @@ struct PullRequestView: View {
             if let loaded = session.loaded {
                 if let notice = session.warning { banner(notice) }
                 if let receipt = session.receipt { banner(receipt) }
+                if !session.recoveries.isEmpty {
+                    HStack {
+                        Text("Há rascunhos de outros commits deste Pull Request.").font(.caption)
+                        Spacer()
+                        Menu("Recuperar rascunhos…") {
+                            ForEach(session.recoveries) { source in
+                                Button("Commit \(source.id.prefix(12)) · \(source.drafts.count) comentários") {
+                                    session.recover(source)
+                                }
+                            }
+                        }.disabled(session.sending || session.loading)
+                    }.padding(7).background(panel)
+                }
                 HSplitView {
                     sidebar(loaded).frame(minWidth: 190, idealWidth: 245, maxWidth: 410)
                     document.frame(minWidth: 400, maxWidth: .infinity)
@@ -201,7 +214,7 @@ struct PullRequestView: View {
                 Text((try? AttributedString(markdown: hover, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(hover))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button("Fechar documentação", systemImage: "xmark") { session.hover = nil }.labelStyle(.iconOnly)
+            Button("Fechar documentação", systemImage: "xmark") { session.clearHover() }.labelStyle(.iconOnly)
         }.padding(9).frame(width: 415, height: 125).background(paper, in: RoundedRectangle(cornerRadius: 8))
             .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.secondary.opacity(0.25)) }
             .shadow(radius: 4, y: 2)

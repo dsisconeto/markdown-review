@@ -47,7 +47,7 @@ markdown-review --pr https://github.com/owner/repo/pull/123 --project ~/projetos
 
 Sem `--project`, o app usa a pasta atual. A CLI retorna após encaminhar a abertura da janela. O app usa Git e a sessão autenticada do GitHub CLI (`gh`) e abre o commit alvo em um worktree temporário separado. Fechar a janela remove essa cópia.
 
-Alterne entre **PR** e **Projeto** na barra lateral e entre **Diff do PR** e **Arquivo completo** no documento. Use o **+** na margem ou **Comentar seleção** no menu **Editar** para adicionar um rascunho. Selecione várias linhas do mesmo lado do diff para comentar um intervalo. Notas em linhas fora do diff entram no comentário geral. Em **Enviar revisão**, escolha salvar uma revisão pendente no GitHub ou publicar agora. O app salva os rascunhos no suporte local do aplicativo por repositório, PR e commit. Se o commit mudar, atualize a sessão e confira a nova posição dos rascunhos antes de enviar.
+Alterne entre **PR** e **Projeto** na barra lateral e entre **Diff do PR** e **Arquivo completo** no documento. Use o **+** na margem ou **Comentar seleção** no menu **Editar** para adicionar um rascunho. Selecione várias linhas do mesmo lado do diff para comentar um intervalo. Notas em linhas fora do diff entram no comentário geral. Em **Enviar revisão**, escolha salvar uma revisão pendente no GitHub ou publicar agora. O app salva os rascunhos no suporte local do aplicativo por repositório, PR e commit. Se o commit mudar, atualize a sessão e use **Recuperar rascunhos…** para importar os comentários do commit anterior. Confira as linhas na nova versão antes de enviar.
 
 Para navegação semântica em Go, instale Go e `gopls`.
 

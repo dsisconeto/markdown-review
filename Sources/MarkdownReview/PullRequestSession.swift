@@ -85,7 +85,8 @@ final class PullRequestSession: ObservableObject {
         var diff: Bool
         var line: Int
         var side: PullRequestDiff.Side = .right
-        var scroll: Double = 0
+        var scroll: Double? = nil
+        var expandedContext: Set<Int> = []
     }
 
     struct Annotation: Codable {
@@ -94,6 +95,16 @@ final class PullRequestSession: ObservableObject {
         var editing: UUID?
         var sendStarted: Bool?
         var base: String?
+        var head: String?
+        var importedOrigins: Set<String>?
+        var importedSummaries: Set<String>?
+    }
+
+    struct DraftRecovery: Identifiable {
+        let id: String
+        let base: String?
+        let drafts: [PullRequestDraft]
+        let summary: String?
     }
 
     struct Selection: Equatable {
@@ -113,6 +124,7 @@ final class PullRequestSession: ObservableObject {
     @Published var warning: String?
     @Published var stale = false
     @Published var annotation = Annotation()
+    @Published var recoveries: [DraftRecovery] = []
     @Published var cursor: Cursor?
     @Published var code = ""
     @Published var fileError: String?
@@ -143,6 +155,7 @@ final class PullRequestSession: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var serverTask: Task<Void, Never>?
     private var featureTask: Task<Void, Never>?
+    private var hoverTask: Task<Void, Never>?
     private var outlineTask: Task<Void, Never>?
     private var opened: URL?
     private var closed = false
@@ -179,8 +192,7 @@ final class PullRequestSession: ObservableObject {
                     return
                 }
                 let previous = loaded
-                let previousAnnotation = annotation
-                let previousCursor = cursor
+                let previousCursor = history.indices.contains(historyIndex) ? history[historyIndex] : cursor
                 await stopServer()
                 guard !closed else {
                     await Task.detached { try? next.worktree.close() }.value
@@ -193,15 +205,7 @@ final class PullRequestSession: ObservableObject {
                 warning = next.warning
                 stale = false
                 restore()
-                if let previous, previous.metadata.head.sha != next.metadata.head.sha || previous.metadata.base.sha != next.metadata.base.sha {
-                    for draft in previousAnnotation.drafts where !annotation.drafts.contains(where: { $0.id == draft.id }) {
-                        annotation.drafts.append(reconcile(draft, in: next))
-                    }
-                    if annotation.summary.isEmpty { annotation.summary = previousAnnotation.summary }
-                    annotation.editing = annotation.editing ?? previousAnnotation.editing
-                    _ = save()
-                    warning = "Commit atualizado. Confira os rascunhos. Comentários com linhas alteradas agora vão para o comentário geral."
-                }
+                findRecoveries()
                 history = []
                 historyIndex = -1
                 if let old = previousCursor, old.external == nil, next.project.contains(old.path) || next.files.contains(where: { $0.id == old.path }) {
@@ -217,17 +221,7 @@ final class PullRequestSession: ObservableObject {
     }
 
     private func reconcile(_ draft: PullRequestDraft, in work: Loaded) -> PullRequestDraft {
-        guard let side = draft.side else { return draft }
-        let diff = work.files.first { $0.id == draft.path }?.diff
-        if let diff, diff.allows(side: side, end: draft.line, start: draft.start),
-           let hunk = diff.hunks.first(where: { $0.lines.contains { $0.number(on: side) == (draft.start ?? draft.line) } }),
-           hunk.lines.filter({ line in
-               line.number(on: side).map { (draft.start ?? draft.line) ... draft.line ~= $0 } ?? false
-           }).map(\.text).joined(separator: "\n") == draft.excerpt { return draft }
-        var note = PullRequestDraft(path: draft.path, start: draft.start, line: draft.line, side: nil,
-                                    excerpt: draft.excerpt, body: draft.body)
-        note.id = draft.id
-        return note
+        draft.reconciled(against: work.files.first { $0.id == draft.path }?.diff)
     }
 
     func prepareClose() -> Bool {
@@ -250,6 +244,7 @@ final class PullRequestSession: ObservableObject {
         guard !closed else { return }
         closed = true
         featureTask?.cancel()
+        hoverTask?.cancel()
         outlineTask?.cancel()
         let worktree = loaded?.worktree
         await loadTask?.value
@@ -283,9 +278,10 @@ final class PullRequestSession: ObservableObject {
             guard let file = try draftURL(), let bytes = try PullRequestDraftStore.read(at: file) else { return }
             annotation = try JSONDecoder().decode(Annotation.self, from: bytes)
             persisted = bytes
-            if let loaded, let base = annotation.base, base != loaded.metadata.base.sha {
+            if let loaded, annotation.base != loaded.metadata.base.sha || (annotation.head != nil && annotation.head != loaded.metadata.head.sha) {
                 annotation.drafts = annotation.drafts.map { reconcile($0, in: loaded) }
-                warning = "A base do Pull Request mudou. Confira as linhas e as notas da revisão."
+                warning = "A base do rascunho precisa ser conferida. Comentários com linhas diferentes vão para o comentário geral."
+                save()
             }
             if annotation.sendStarted == true {
                 warning = "Confira no GitHub se o último envio foi recebido antes de tentar novamente."
@@ -293,6 +289,69 @@ final class PullRequestSession: ObservableObject {
         } catch {
             draftReadFailed = true
             self.error = "O rascunho existente não pôde ser lido. \(error.localizedDescription)"
+        }
+    }
+
+    private func findRecoveries() {
+        recoveries = []
+        guard let target = try? draftURL() else { return }
+        let directory = target.deletingLastPathComponent()
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
+                                                                        includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let snapshots = files.compactMap { file -> (String, Date, Annotation)? in
+            let head = file.deletingPathExtension().lastPathComponent
+            guard file.pathExtension == "json", head.count == 40,
+                  head.allSatisfy({ $0.isASCII && $0.isHexDigit }),
+                  let data = try? PullRequestDraftStore.read(at: file),
+                  let snapshot = try? JSONDecoder().decode(Annotation.self, from: data) else { return nil }
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return (head, modified, snapshot)
+        }
+        let importedDrafts = Set(snapshots.flatMap { Array($0.2.importedOrigins ?? []) })
+        let importedSummaries = Set(snapshots.flatMap { Array($0.2.importedSummaries ?? []) })
+        recoveries = snapshots.sorted { $0.1 > $1.1 }.compactMap { head, _, source in
+            guard head != target.deletingPathExtension().lastPathComponent, source.sendStarted != true else { return nil }
+            let drafts = source.drafts.filter {
+                !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !importedDrafts.contains(origin(head, $0.id))
+            }
+            let summary = !source.summary.isEmpty && !importedSummaries.contains(head) ? source.summary : nil
+            guard !drafts.isEmpty || summary != nil else { return nil }
+            return DraftRecovery(id: head, base: source.base, drafts: drafts, summary: summary)
+        }
+    }
+
+    private func origin(_ head: String, _ draft: UUID) -> String { head + ":" + draft.uuidString }
+
+    func recover(_ source: DraftRecovery) {
+        guard let loaded, !sending, !loading, !draftReadFailed,
+              let current = recoveries.first(where: { $0.id == source.id }) else { return }
+        let before = annotation
+        var origins = annotation.importedOrigins ?? []
+        for draft in current.drafts where origins.insert(origin(current.id, draft.id)).inserted {
+            if let index = annotation.drafts.firstIndex(where: { $0.id == draft.id }) {
+                if annotation.drafts[index].body != draft.body {
+                    var different = reconcile(draft, in: loaded)
+                    different.id = UUID()
+                    annotation.drafts.append(different)
+                }
+            } else {
+                annotation.drafts.append(reconcile(draft, in: loaded))
+            }
+        }
+        annotation.importedOrigins = origins
+        if let summary = current.summary {
+            var summaries = annotation.importedSummaries ?? []
+            if summaries.insert(current.id).inserted, annotation.summary != summary {
+                if annotation.summary.isEmpty { annotation.summary = summary }
+                else { annotation.summary += "\n\n**Rascunho de \(current.id.prefix(12))**\n\n" + summary }
+            }
+            annotation.importedSummaries = summaries
+        }
+        if save() {
+            warning = "Rascunho de \(current.id.prefix(12)) recuperado. Confira as linhas. Comentários com âncora alterada vão para o comentário geral."
+            findRecoveries()
+        } else {
+            annotation = before
         }
     }
 
@@ -310,6 +369,7 @@ final class PullRequestSession: ObservableObject {
             encoder.outputFormatting = [.sortedKeys]
             var toWrite = annotation
             toWrite.base = loaded?.metadata.base.sha
+            toWrite.head = loaded?.metadata.head.sha
             let data = try encoder.encode(toWrite)
             if data == persisted { return true }
             do {
@@ -416,15 +476,15 @@ final class PullRequestSession: ObservableObject {
     func changeMode(_ diff: Bool) {
         guard var cursor, cursor.diff != diff else { return }
         cursor.diff = diff
-        cursor.scroll = 0
-        self.cursor = cursor
-        selectionJump += 1
+        cursor.scroll = nil
+        cursor.expandedContext = []
+        visit(cursor)
     }
 
-    func noteScroll(_ scroll: Double) {
-        guard history.indices.contains(historyIndex), var cursor else { return }
-        cursor.scroll = scroll
-        history[historyIndex] = cursor
+    func noteViewport(scroll: Double, expanded: [Int]) {
+        guard history.indices.contains(historyIndex) else { return }
+        history[historyIndex].scroll = scroll
+        history[historyIndex].expandedContext = Set(expanded)
     }
 
     func goHistory(_ offset: Int) {
@@ -435,11 +495,6 @@ final class PullRequestSession: ObservableObject {
     }
 
     private func visit(_ new: Cursor) {
-        if let cursor, history.indices.contains(historyIndex), cursor.path != new.path || cursor.diff != new.diff {
-            var current = cursor
-            current.scroll = history[historyIndex].scroll
-            history[historyIndex] = current
-        }
         history = Array(history.prefix(historyIndex + 1))
         history.append(new)
         historyIndex = history.count - 1
@@ -448,6 +503,8 @@ final class PullRequestSession: ObservableObject {
 
     private func display(_ new: Cursor) {
         let old = currentURL
+        featureTask?.cancel()
+        hoverTask?.cancel()
         cursor = new
         selecting = nil
         hover = nil
@@ -505,6 +562,7 @@ final class PullRequestSession: ObservableObject {
 
     private func stopServer() async {
         featureTask?.cancel()
+        hoverTask?.cancel()
         outlineTask?.cancel()
         let starting = serverTask
         starting?.cancel()
@@ -546,23 +604,33 @@ final class PullRequestSession: ObservableObject {
         }
     }
 
-    func use(_ action: LanguageFeature, cursor selection: Selection? = nil) {
+    func clearHover() {
+        hoverTask?.cancel()
+        hover = nil
+    }
+
+    func use(_ action: LanguageFeature, cursor selection: Selection? = nil, passive: Bool = false) {
         guard let point = selection ?? selecting, features.contains(action), point.side == .right,
               let url = currentURL, let server else { return }
-        featureTask?.cancel()
+        if passive {
+            hoverTask?.cancel()
+        } else {
+            featureTask?.cancel()
+            clearHover()
+        }
+        let generation = selectionJump
         let position = point.position
         let text = code
-        if action != .hover { hover = nil }
         var params: [String: LanguageValue] = [
             "textDocument": .object(["uri": .string(url.absoluteString)]),
             "position": .object(["line": .int(position.line), "character": .int(position.character)])
         ]
         if action == .references { params["context"] = .object(["includeDeclaration": .bool(true)]) }
-        featureTask = Task {
+        let query = Task {
             do {
                 try await server.open(url, text: text)
                 let value = try await server.request(action.method, params: .object(params))
-                guard !Task.isCancelled, currentURL == url else { return }
+                guard !Task.isCancelled, currentURL == url, selectionJump == generation else { return }
                 let items = value.array ?? (value == .null ? [] : [value])
                 if action == .hover {
                     hover = Self.docs(value["contents"])
@@ -588,9 +656,12 @@ final class PullRequestSession: ObservableObject {
                     }
                 }
             } catch {
-                if !Task.isCancelled && action != .hover { self.error = error.localizedDescription }
+                if !Task.isCancelled && action != .hover && selectionJump == generation {
+                    self.error = error.localizedDescription
+                }
             }
         }
+        if passive { hoverTask = query } else { featureTask = query }
     }
 
     private static func docs(_ value: LanguageValue?) -> String? {

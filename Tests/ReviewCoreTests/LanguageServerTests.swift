@@ -60,4 +60,25 @@ struct LanguageServerTests {
             throw error
         }
     }
+
+    @Test func blockedChildDoesNotBlockRequestDeadlineOrShutdown() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let spec = LanguageServerSpec(languageID: "fixture", extensions: ["fixture"], markers: [],
+                                      command: "sleep", arguments: ["20"], help: "sleep")
+        let server = try LanguageServer(spec: spec, root: root)
+        let start = ContinuousClock.now
+        let payload = LanguageValue.string(String(repeating: "a", count: 1024 * 1024))
+        await #expect(throws: PullRequestError.self) {
+            try await server.request("fixture/request", params: payload, timeout: .milliseconds(100))
+        }
+        #expect(start.duration(to: .now) < .seconds(1))
+        let request = Task { try await server.request("fixture/cancel", params: payload) }
+        try await Task.sleep(for: .milliseconds(50))
+        request.cancel()
+        await #expect(throws: CancellationError.self) { try await request.value }
+        await server.stop()
+        #expect(start.duration(to: .now) < .seconds(4))
+    }
 }

@@ -46,6 +46,46 @@ struct PullRequestTests {
         #expect(!diff.allows(side: .left, end: 4))
     }
 
+    @Test func hunkBoundsAccountForTrailingAdditionsAndRemovalOnlyHunks() throws {
+        let diff = PullRequestDiff("""
+        @@ -1,2 +1,4 @@
+         first
+         second
+        +inserted
+        +inserted again
+        @@ -10,2 +11,0 @@
+        -removed
+        -also removed
+        @@ -14 +14 @@
+         unchanged
+        """)
+        let first = try #require(diff.hunks.first)
+        #expect(first.oldBefore == 0)
+        #expect(first.newBefore == 0)
+        #expect(first.oldAfter == 2)
+        #expect(first.newAfter == 4)
+        let removal = diff.hunks[1]
+        #expect(removal.oldBefore == 9)
+        #expect(removal.newBefore == 11)
+        #expect(removal.oldAfter == 11)
+        #expect(removal.newAfter == 11)
+        #expect(removal.lines.allSatisfy { $0.new == nil })
+    }
+
+    @Test func movedOrEditedAnchorRetainsDraftAsGeneralNote() {
+        let original = PullRequestDraft(path: "file.go", start: 2, line: 3, side: .right, excerpt: "one\ntwo", body: "review")
+        let old = PullRequestDiff("@@ -1 +1,3 @@\n same\n+one\n+two")
+        let shifted = PullRequestDiff("@@ -2 +2,3 @@\n same\n+one\n+two")
+        let edited = PullRequestDiff("@@ -1 +1,3 @@\n same\n+one\n+changed")
+        #expect(original.reconciled(against: old) == original)
+        let note = original.reconciled(against: shifted)
+        #expect(note.side == nil)
+        #expect(note.id == original.id)
+        #expect(note.body == original.body)
+        #expect(note.excerpt == original.excerpt)
+        #expect(original.reconciled(against: edited) == note)
+    }
+
     @Test func buildsGitHubPendingAndPublishedPayloads() throws {
         let drafts = [
             PullRequestDraft(path: "main.go", start: 2, line: 3, side: .right, excerpt: "é", body: "ajuste"),

@@ -6,7 +6,7 @@ let model;
 let drag;
 let selection;
 let hoverTimer;
-let scrollTimer;
+let viewportFrame;
 let expanded = new Set();
 
 function post(action, params = {}) {
@@ -69,6 +69,7 @@ function redraw() {
           else expanded.add(row.contextStart);
           redraw();
           window.scrollTo(window.scrollX, top);
+          saveViewport();
         });
         bar.replaceChildren(toggle);
       }
@@ -105,7 +106,7 @@ function redraw() {
       clearTimeout(hoverTimer);
       if (event.buttons || !model.capabilities.includes("hover")) return;
       const target = position(event, row, code);
-      if (target.token) hoverTimer = setTimeout(() => post("hover", target), 480);
+      if (target.token) hoverTimer = setTimeout(() => post("hover", { ...target, passive: true }), 480);
     });
     code.addEventListener("mouseleave", () => {
       clearTimeout(hoverTimer);
@@ -138,12 +139,12 @@ function render(incoming) {
   const y = scrollY;
   model = incoming;
   if (changed) {
-    expanded = new Set();
+    expanded = new Set(model.expanded);
     selection = undefined;
   }
   redraw();
   if (!changed) window.scrollTo(scrollX, y);
-  else if (model.scroll) window.scrollTo(0, model.scroll);
+  else if (model.scroll != null) window.scrollTo(0, model.scroll);
   else {
     const target = content.querySelector("[data-line='" + model.jump + "'][data-side='" + model.side + "']");
     target?.classList.add("focused");
@@ -169,7 +170,14 @@ document.addEventListener("keydown", event => {
   if (action) { event.preventDefault(); post(action, selection); }
 });
 document.addEventListener("keyup", event => document.body.classList.toggle("command", event.metaKey));
+function saveViewport() {
+  if (model) post("viewport", { offset: scrollY, expanded: [...expanded] });
+}
+
 window.addEventListener("scroll", () => {
-  clearTimeout(scrollTimer);
-  if (model) scrollTimer = setTimeout(() => post("scroll", { offset: scrollY }), 75);
+  if (viewportFrame != null) return;
+  viewportFrame = requestAnimationFrame(() => {
+    viewportFrame = undefined;
+    saveViewport();
+  });
 });

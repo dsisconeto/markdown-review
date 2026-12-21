@@ -130,13 +130,84 @@ public enum LanguageValue: Codable, Sendable, Equatable {
     public var array: [Self]? { if case .array(let value) = self { value } else { nil } }
 }
 
+/// The pipe accepts complete, ordered frames. The actor never waits for the child to read stdin.
+private final class LanguageWriter: @unchecked Sendable {
+    private let handle: FileHandle
+    private let fd: Int32
+    private let queue = DispatchQueue(label: "MarkdownReview.LanguageWriter")
+    private let lock = NSLock()
+    private var queuedBytes = 0
+    private var stopping = false
+
+    init(_ handle: FileHandle) throws {
+        let fd = handle.fileDescriptor
+        let options = fcntl(fd, F_GETFL)
+        guard options >= 0, fcntl(fd, F_SETFL, options | O_NONBLOCK) == 0,
+              fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        self.handle = handle
+        self.fd = fd
+    }
+
+    func append(_ frame: Data, onFailure: @escaping @Sendable () -> Void) throws {
+        try lock.withLock {
+            guard !stopping, queuedBytes + frame.count <= 32 * 1024 * 1024 else {
+                throw PullRequestError("O servidor de código não está recebendo mensagens.")
+            }
+            queuedBytes += frame.count
+        }
+        queue.async { [self] in
+            defer { lock.withLock { queuedBytes -= frame.count } }
+            if !write(frame), !lock.withLock({ stopping }) {
+                stop()
+                onFailure()
+            }
+        }
+    }
+
+    func stopAfterQueuedFrames() {
+        queue.async { [self] in stop() }
+    }
+
+    func stop() {
+        let shouldClose = lock.withLock {
+            guard !stopping else { return false }
+            stopping = true
+            return true
+        }
+        if shouldClose { queue.async { [handle] in try? handle.close() } }
+    }
+
+    private func write(_ frame: Data) -> Bool {
+        let limit: DispatchTime = .now() + .seconds(3)
+        return frame.withUnsafeBytes { bytes in
+            guard let start = bytes.baseAddress else { return true }
+            var offset = 0
+            while offset < bytes.count {
+                guard !lock.withLock({ stopping }), DispatchTime.now() < limit else { return false }
+                let count = Darwin.write(fd, start.advanced(by: offset), bytes.count - offset)
+                if count > 0 {
+                    offset += count
+                } else if count < 0 && errno == EAGAIN {
+                    var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    if poll(&descriptor, 1, 50) < 0 && errno != EINTR { return false }
+                } else if count == 0 || errno != EINTR {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+}
+
 public actor LanguageServer {
     public let spec: LanguageServerSpec
     public let root: URL
     public nonisolated let libraryRoots: [URL]
     public private(set) var features: Set<LanguageFeature> = []
     private let process: Process
-    private let input: FileHandle
+    private let writer: LanguageWriter
     private let output: FileHandle
     private var reader: Task<Void, Never>?
     private var nextID = 0
@@ -144,6 +215,7 @@ public actor LanguageServer {
     private var pending: [Int: CheckedContinuation<LanguageValue, Error>] = [:]
     private var openFiles: Set<URL> = []
     private var stopped = false
+    private var stopping = false
 
     public init(spec: LanguageServerSpec, root: URL) throws {
         self.spec = spec
@@ -163,9 +235,8 @@ public actor LanguageServer {
 
         let incoming = Pipe()
         let outgoing = Pipe()
-        input = incoming.fileHandleForWriting
+        writer = try LanguageWriter(incoming.fileHandleForWriting)
         output = outgoing.fileHandleForReading
-        _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
         process = Process()
         process.executableURL = executable
         process.arguments = spec.arguments
@@ -226,11 +297,22 @@ public actor LanguageServer {
     }
 
     public func stop() async {
-        guard !stopped else { return }
+        guard !stopped, !stopping else { return }
+        stopping = true
         for file in Array(openFiles) { close(file) }
-        _ = try? await request("shutdown", timeout: .seconds(2))
-        try? notify("exit")
+        if (try? await request("shutdown", timeout: .seconds(2))) != nil {
+            try? notify("exit")
+            writer.stopAfterQueuedFrames()
+            for _ in 0..<10 {
+                if !process.isRunning { break }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
         disconnected()
+        if process.isRunning {
+            try? await Task.sleep(for: .milliseconds(200))
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
     }
 
     public func request(_ method: String, params: LanguageValue? = nil,
@@ -281,7 +363,9 @@ public actor LanguageServer {
         let payload = try JSONEncoder().encode(value)
         var frame = Data("Content-Length: \(payload.count)\r\n\r\n".utf8)
         frame.append(payload)
-        try input.write(contentsOf: frame)
+        try writer.append(frame) { [weak self] in
+            Task { await self?.disconnected() }
+        }
     }
 
     private func receive(_ data: Data) {
@@ -329,11 +413,16 @@ public actor LanguageServer {
         guard !stopped else { return }
         stopped = true
         reader?.cancel()
-        try? input.close()
+        writer.stop()
         for continuation in pending.values {
             continuation.resume(throwing: PullRequestError("O servidor de código foi encerrado."))
         }
         pending.removeAll()
-        if process.isRunning { process.terminate() }
+        if process.isRunning {
+            process.terminate()
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(250)) { [process] in
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
+        }
     }
 }

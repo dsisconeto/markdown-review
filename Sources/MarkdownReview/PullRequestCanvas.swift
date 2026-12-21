@@ -47,7 +47,8 @@ struct PullRequestCanvas: NSViewRepresentable {
             let complete: [String]
             let jump: Int
             let side: PullRequestDiff.Side?
-            let scroll: Double
+            let scroll: Double?
+            let expanded: [Int]
             let draftLines: [Int]
             let capabilities: [String]
         }
@@ -55,8 +56,6 @@ struct PullRequestCanvas: NSViewRepresentable {
         let session: PullRequestSession
         private var ready = false
         private var last: Data?
-        private var displayedJump = -1
-        private var originalScroll = 0.0
 
         init(_ session: PullRequestSession) { self.session = session }
 
@@ -89,12 +88,12 @@ struct PullRequestCanvas: NSViewRepresentable {
             }
             if cursor.diff {
                 var last = 0
-                var oldOffset = 0
+                var lastOld = 0
                 for hunk in hunks {
-                    let first = hunk.lines.compactMap(\.new).first ?? last + 1
+                    let first = hunk.newBefore + 1
                     if first > last + 1 {
                         rows.append(Row(kind: "gap", text: "Expandir \(first - last - 1) linhas de contexto",
-                                        old: oldOffset, contextStart: last + 1, contextEnd: first - 1))
+                                        old: hunk.oldBefore - hunk.newBefore, contextStart: last + 1, contextEnd: first - 1))
                     }
                     rows.append(Row(kind: "hunk", text: hunk.header))
                     for line in hunk.lines {
@@ -103,49 +102,50 @@ struct PullRequestCanvas: NSViewRepresentable {
                                         implementation: line.new.flatMap { implementations[$0]?.character },
                                         direction: line.new.flatMap { implementations[$0]?.implementationDirection }))
                     }
-                    last = hunk.lines.compactMap(\.new).last ?? last
-                    if let anchor = hunk.lines.last(where: { $0.kind == .context }), let old = anchor.old, let new = anchor.new {
-                        oldOffset = old - new
-                    }
+                    last = hunk.newAfter
+                    lastOld = hunk.oldAfter
                 }
                 if !hunks.isEmpty && last < lines.count {
                     rows.append(Row(kind: "gap", text: "Expandir \(lines.count - last) linhas de contexto",
-                                    old: oldOffset, contextStart: last + 1, contextEnd: lines.count))
+                                    old: lastOld - last, contextStart: last + 1, contextEnd: lines.count))
                 }
                 if hunks.isEmpty { rows.append(Row(kind: "hunk", text: "Sem diff de texto disponível no GitHub.")) }
             } else {
                 var kinds: [Int: String] = [:]
+                var leftThreads: [Int: [String]] = [:]
                 for hunk in hunks {
-                    var removed = false
+                    var next = hunk.newBefore + 1
                     for line in hunk.lines {
-                        if let new = line.new {
-                            if line.kind == .addition { kinds[new] = "full-addition" }
-                            else if removed { kinds[new] = "full-removal" }
-                            removed = false
-                        } else {
-                            removed = true
+                        if let current = line.new {
+                            if line.kind == .addition { kinds[current] = "full-addition" }
+                            if let old = line.old {
+                                leftThreads[current, default: []] += threads(old, .left)
+                            }
+                            next = current + 1
+                        } else if let old = line.old {
+                            let neighbor = min(next, max(lines.count, 1))
+                            kinds[neighbor] = kinds[neighbor] ?? "full-removal"
+                            leftThreads[neighbor, default: []] += threads(old, .left).map {
+                                "Linha removida \(old) · LEFT\n\(line.text)\n\($0)"
+                            }
                         }
                     }
                 }
                 rows = lines.enumerated().map {
                     let line = $0.offset + 1
-                    return Row(kind: kinds[line] ?? "full", text: $0.element, new: line, threads: threads(line, .right),
+                    return Row(kind: kinds[line] ?? "full", text: $0.element, new: line, threads: threads(line, .right) + (leftThreads[line] ?? []),
                                implementation: implementations[line]?.character,
                                direction: implementations[line]?.implementationDirection)
                 }
                 if rows.isEmpty, let message = session.fileError { rows = [Row(kind: "hunk", text: message)] }
             }
-            if displayedJump != session.selectionJump {
-                originalScroll = cursor.scroll
-            }
             let language = ReviewInput.language(for: cursor.path)
             let info = Document(generation: session.selectionJump, language: language, rows: rows, complete: cursor.diff ? lines : [],
-                                jump: cursor.line, side: cursor.side, scroll: originalScroll,
+                                jump: cursor.line, side: cursor.side, scroll: cursor.scroll, expanded: cursor.expandedContext.sorted(),
                                 draftLines: session.annotation.drafts.filter { $0.path == cursor.path }.map(\.line),
                                 capabilities: session.features.map(\.rawValue).sorted())
             guard let data = try? JSONEncoder().encode(info), data != last else { return }
             last = data
-            displayedJump = info.generation
             webView.callAsyncJavaScript("render(documentModel)", arguments: [
                 "documentModel": (try? JSONSerialization.jsonObject(with: data)) ?? [:]
             ], in: nil, in: .page, completionHandler: nil)
@@ -154,19 +154,20 @@ struct PullRequestCanvas: NSViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let body = message.body as? [String: Any], let action = body["action"] as? String,
                   body["generation"] as? Int == session.selectionJump else { return }
-            if action == "scroll", let offset = body["offset"] as? Double {
-                session.noteScroll(offset)
+            if action == "viewport", let offset = body["offset"] as? Double, let expanded = body["expanded"] as? [Int] {
+                session.noteViewport(scroll: offset, expanded: expanded)
                 return
             }
-            if action == "leave" { session.hover = nil; return }
+            if action == "leave" { session.clearHover(); return }
             guard let first = body["first"] as? Int, first > 0,
                   let last = body["last"] as? Int, last > 0,
                   let code = body["side"] as? String, let side = PullRequestDiff.Side(rawValue: code) else { return }
             let selected = PullRequestSession.Selection(first: first, last: last, side: side,
                                                         character: body["character"] as? Int ?? 0, token: body["token"] as? String ?? "")
-            if action != "hover" { session.selecting = selected }
+            let passive = action == "hover" && body["passive"] as? Bool == true
+            if !passive { session.selecting = selected }
             if action == "comment" { session.createComment() }
-            else if let feature = LanguageFeature(rawValue: action) { session.use(feature, cursor: selected) }
+            else if let feature = LanguageFeature(rawValue: action) { session.use(feature, cursor: selected, passive: passive) }
         }
     }
 }

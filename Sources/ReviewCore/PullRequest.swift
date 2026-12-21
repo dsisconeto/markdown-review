@@ -121,6 +121,10 @@ public struct PullRequestDiff: Sendable {
     public struct Hunk: Sendable, Identifiable {
         public let id: Int
         public let header: String
+        public let oldBefore: Int
+        public let newBefore: Int
+        public let oldAfter: Int
+        public let newAfter: Int
         public let lines: [Line]
     }
 
@@ -131,14 +135,27 @@ public struct PullRequestDiff: Sendable {
         var header: String?
         var old = 0
         var new = 0
+        var oldBefore = 0
+        var newBefore = 0
+        var oldCount = 0
+        var newCount = 0
         var lines: [Line] = []
-        let pattern = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
+        func finishHunk() {
+            guard let header else { return }
+            hunks.append(Hunk(id: hunks.count, header: header, oldBefore: oldBefore, newBefore: newBefore,
+                              oldAfter: oldBefore + oldCount, newAfter: newBefore + newCount, lines: lines))
+        }
+        let pattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
         for (index, raw) in patch.components(separatedBy: "\n").enumerated() {
-            if let match = raw.prefixMatch(of: pattern), let lhs = Int(match.1), let rhs = Int(match.2) {
-                if let header { hunks.append(Hunk(id: hunks.count, header: header, lines: lines)) }
+            if let match = raw.prefixMatch(of: pattern), let lhs = Int(match.1), let rhs = Int(match.3) {
+                finishHunk()
                 header = raw
                 old = lhs
                 new = rhs
+                oldCount = match.2.flatMap { Int($0) } ?? 1
+                newCount = match.4.flatMap { Int($0) } ?? 1
+                oldBefore = max(0, lhs - (oldCount == 0 ? 0 : 1))
+                newBefore = max(0, rhs - (newCount == 0 ? 0 : 1))
                 lines = []
             } else if header != nil, let prefix = raw.first {
                 let body = String(raw.dropFirst())
@@ -157,7 +174,7 @@ public struct PullRequestDiff: Sendable {
                 }
             }
         }
-        if let header { hunks.append(Hunk(id: hunks.count, header: header, lines: lines)) }
+        finishHunk()
         self.hunks = hunks
     }
 
