@@ -6,15 +6,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		0000000000000000000000C8 /* document.html in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064; };
-		0000000000000000000000C9 /* document-search.js in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000065; };
-		0000000000000000000000CA /* render-syntax.js in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066; };
-		0000000000000000000000CB /* render-diagrams.js in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000067; };
-		0000000000000000000000CC /* highlight.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068; };
-		0000000000000000000000CD /* highlight-extra.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069; };
-		0000000000000000000000CE /* mermaid.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A; };
-		0000000000000000000000CF /* Highlight-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B; };
-		0000000000000000000000D0 /* Mermaid-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006C; };
 		0000000000000000000000D1 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006D; };
 		0000000000000000000000D2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006E; };
 		0000000000000000000000D3 /* privacy.html in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006F; };
@@ -23,15 +14,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		000000000000000000000064 /* document.html */ = {isa = PBXFileReference; name = "document.html"; path = "../../Sources/MarkdownReview/Resources/document.html"; sourceTree = SOURCE_ROOT; };
-		000000000000000000000065 /* document-search.js */ = {isa = PBXFileReference; name = "document-search.js"; path = "../../Sources/MarkdownReview/Resources/document-search.js"; sourceTree = SOURCE_ROOT; };
-		000000000000000000000066 /* render-syntax.js */ = {isa = PBXFileReference; name = "render-syntax.js"; path = "../../Sources/MarkdownReview/Resources/render-syntax.js"; sourceTree = SOURCE_ROOT; };
-		000000000000000000000067 /* render-diagrams.js */ = {isa = PBXFileReference; name = "render-diagrams.js"; path = "../../Sources/MarkdownReview/Resources/render-diagrams.js"; sourceTree = SOURCE_ROOT; };
-		000000000000000000000068 /* highlight.min.js */ = {isa = PBXFileReference; name = "highlight.min.js"; path = "../../Sources/MarkdownReview/Resources/highlight.min.js"; sourceTree = SOURCE_ROOT; };
-		000000000000000000000069 /* highlight-extra.min.js */ = {isa = PBXFileReference; name = "highlight-extra.min.js"; path = "../../Sources/MarkdownReview/Resources/highlight-extra.min.js"; sourceTree = SOURCE_ROOT; };
-		00000000000000000000006A /* mermaid.min.js */ = {isa = PBXFileReference; name = "mermaid.min.js"; path = "../../Sources/MarkdownReview/Resources/mermaid.min.js"; sourceTree = SOURCE_ROOT; };
-		00000000000000000000006B /* Highlight-LICENSE.txt */ = {isa = PBXFileReference; name = "Highlight-LICENSE.txt"; path = "../../Sources/MarkdownReview/Resources/Highlight-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
-		00000000000000000000006C /* Mermaid-LICENSE.txt */ = {isa = PBXFileReference; name = "Mermaid-LICENSE.txt"; path = "../../Sources/MarkdownReview/Resources/Mermaid-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
 		00000000000000000000006D /* AppIcon.icns */ = {isa = PBXFileReference; name = "AppIcon.icns"; path = "../../Packaging/AppIcon.icns"; sourceTree = SOURCE_ROOT; };
 		00000000000000000000006E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; name = "PrivacyInfo.xcprivacy"; path = "../../Packaging/AppStore/PrivacyInfo.xcprivacy"; sourceTree = SOURCE_ROOT; };
 		00000000000000000000006F /* privacy.html */ = {isa = PBXFileReference; name = "privacy.html"; path = "../../Packaging/AppStore/privacy.html"; sourceTree = SOURCE_ROOT; };
@@ -43,7 +25,7 @@
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		000000000000000000000009 = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (Resources,);
+			membershipExceptions = ("Resources/pull-request.html", "Resources/pull-request.js",);
 			target = 000000000000000000000002;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -72,15 +54,6 @@
 		000000000000000000000007 /* Store Resources */ = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000064 /* document.html */,
-				000000000000000000000065 /* document-search.js */,
-				000000000000000000000066 /* render-syntax.js */,
-				000000000000000000000067 /* render-diagrams.js */,
-				000000000000000000000068 /* highlight.min.js */,
-				000000000000000000000069 /* highlight-extra.min.js */,
-				00000000000000000000006A /* mermaid.min.js */,
-				00000000000000000000006B /* Highlight-LICENSE.txt */,
-				00000000000000000000006C /* Mermaid-LICENSE.txt */,
 				00000000000000000000006D /* AppIcon.icns */,
 				00000000000000000000006E /* PrivacyInfo.xcprivacy */,
 				00000000000000000000006F /* privacy.html */,
@@ -142,15 +115,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				0000000000000000000000C8 /* document.html in Resources */,
-				0000000000000000000000C9 /* document-search.js in Resources */,
-				0000000000000000000000CA /* render-syntax.js in Resources */,
-				0000000000000000000000CB /* render-diagrams.js in Resources */,
-				0000000000000000000000CC /* highlight.min.js in Resources */,
-				0000000000000000000000CD /* highlight-extra.min.js in Resources */,
-				0000000000000000000000CE /* mermaid.min.js in Resources */,
-				0000000000000000000000CF /* Highlight-LICENSE.txt in Resources */,
-				0000000000000000000000D0 /* Mermaid-LICENSE.txt in Resources */,
 				0000000000000000000000D1 /* AppIcon.icns in Resources */,
 				0000000000000000000000D2 /* PrivacyInfo.xcprivacy in Resources */,
 				0000000000000000000000D3 /* privacy.html in Resources */,
@@ -173,8 +137,8 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		000000000000000000000010 = {isa = XCBuildConfiguration; buildSettings = {DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
-		000000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
+		000000000000000000000010 = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		000000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
 		000000000000000000000013 = {isa = XCBuildConfiguration; baseConfigurationReference = 000000000000000000000008; buildSettings = {}; name = Debug; };
 		000000000000000000000014 = {isa = XCBuildConfiguration; baseConfigurationReference = 000000000000000000000008; buildSettings = {}; name = Release; };
 		000000000000000000000026 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = ReviewCore; SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 14.0; SWIFT_VERSION = 6.0; SKIP_INSTALL = YES;}; name = Debug; };
