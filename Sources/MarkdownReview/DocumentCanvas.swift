@@ -9,6 +9,7 @@ struct DocumentCanvas: NSViewRepresentable {
     let active: [CanvasTarget]
     let jumpRequest: Int
     let location: SourceReference?
+    var widthMode: MarkdownWidthMode = .reading
     var reader: ReaderActions? = nil
     var search = SessionSearch.CanvasState.empty
     var searchRequest: SessionSearch.IndexRequest?
@@ -46,7 +47,26 @@ struct DocumentCanvas: NSViewRepresentable {
             ?? Bundle.module.url(forResource: name, withExtension: ext)
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(file: file, reader: reader, openReference: openReference) }
+    nonisolated static func renderPage(
+        template: String,
+        body: String,
+        nonce: String,
+        hasDiagrams: Bool,
+        commentsEnabled: Bool,
+        widthMode: MarkdownWidthMode
+    ) -> String {
+        let stylePolicy = hasDiagrams ? "style-src 'unsafe-inline'" : "style-src 'nonce-\(nonce)'"
+        return template
+            .replacingOccurrences(of: "__REVIEW_NONCE__", with: nonce)
+            .replacingOccurrences(of: "__STYLE_POLICY__", with: stylePolicy)
+            .replacingOccurrences(of: "__REVIEW_MODE__", with: commentsEnabled ? "document" : "read-only")
+            .replacingOccurrences(of: "__WIDTH_MODE__", with: widthMode.rawValue)
+            .replacingOccurrences(of: "<!--DOCUMENT-->", with: body)
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(file: file, widthMode: widthMode, reader: reader, openReference: openReference)
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let html = file.document.html
@@ -104,19 +124,21 @@ struct DocumentCanvas: NSViewRepresentable {
         let body = html.isEmpty ? "<p class=\"empty-doc\">Este Markdown está vazio.</p>" : html
         if let template = Self.resource("document", withExtension: "html"),
            let page = try? String(contentsOf: template, encoding: .utf8) {
-            let nonce = UUID().uuidString
-            let stylePolicy = hasDiagrams ? "style-src 'unsafe-inline'" : "style-src 'nonce-\(nonce)'"
-            let content = page
-                .replacingOccurrences(of: "__REVIEW_NONCE__", with: nonce)
-                .replacingOccurrences(of: "__STYLE_POLICY__", with: stylePolicy)
-                .replacingOccurrences(of: "__REVIEW_MODE__", with: commentsEnabled ? "document" : "read-only")
-                .replacingOccurrences(of: "<!--DOCUMENT-->", with: body)
+            let content = Self.renderPage(
+                template: page,
+                body: body,
+                nonce: UUID().uuidString,
+                hasDiagrams: hasDiagrams,
+                commentsEnabled: commentsEnabled,
+                widthMode: widthMode
+            )
             webView.loadHTMLString(content, baseURL: nil)
         }
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.updateWidthMode(widthMode, in: webView)
         context.coordinator.updateReader(reader, in: webView)
         context.coordinator.update(saved: saved, active: active, jumpRequest: jumpRequest,
                                    location: location, in: webView)
@@ -138,6 +160,7 @@ struct DocumentCanvas: NSViewRepresentable {
         private var active: [CanvasTarget] = []
         private var jumpRequest = 0
         private var location: SourceReference?
+        private var widthMode: MarkdownWidthMode
         private var pendingSection: String?
         private var ready = false
         private var reader: ReaderActions?
@@ -148,8 +171,10 @@ struct DocumentCanvas: NSViewRepresentable {
         private var searchPaintSequence = 0
         private static let searchWorld = WKContentWorld.world(name: "Document Search")
 
-        init(file: ReviewFile, reader: ReaderActions?, openReference: @escaping (SourceReference) -> Void) {
+        init(file: ReviewFile, widthMode: MarkdownWidthMode, reader: ReaderActions?,
+             openReference: @escaping (SourceReference) -> Void) {
             self.file = file
+            self.widthMode = widthMode
             self.reader = reader
             self.openReference = openReference
         }
@@ -177,6 +202,7 @@ struct DocumentCanvas: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
+            applyWidthMode(in: webView)
             paint(in: webView, jump: false)
             if reader != nil { restoreReader(in: webView) }
             else { showLocation(location, in: webView, jump: location != nil) }
@@ -186,6 +212,21 @@ struct DocumentCanvas: NSViewRepresentable {
             }
             paintSearch(in: webView, jump: searchState.reveal != nil)
             collectSearchIndex(in: webView)
+        }
+
+        func updateWidthMode(_ mode: MarkdownWidthMode, in webView: WKWebView) {
+            guard mode != widthMode else { return }
+            widthMode = mode
+            applyWidthMode(in: webView)
+        }
+
+        private func applyWidthMode(in webView: WKWebView) {
+            guard ready else { return }
+            webView.callAsyncJavaScript(
+                "window.setWidthMode?.(mode)",
+                arguments: ["mode": widthMode.rawValue],
+                in: nil, in: .page, completionHandler: nil
+            )
         }
 
         func updateReader(_ newReader: ReaderActions?, in webView: WKWebView) {

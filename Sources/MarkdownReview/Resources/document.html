@@ -17,6 +17,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.75 -apple-system, sans-serif; }
   main { width: min(100%, 780px); margin: 0 auto; padding: 45px 55px 95px; overflow-wrap: anywhere; }
+  main[data-width="full"] { width: 100%; }
   h1, h2, h3, h4, h5, h6 { line-height: 1.2; letter-spacing: -.023em; margin: 1.45em 0 .42em; }
   [data-kind="heading"] { scroll-margin-top: 24px; }
   h1 { font: 400 3.05rem/1.06 "New York", Georgia, serif; letter-spacing: -.046em; margin: 0 0 .43em; }
@@ -61,7 +62,7 @@
   .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-property { color: #8d3c23; }
   .hljs-tag, .hljs-name, .hljs-selector-class { color: #005f6c; }
   .hljs-deletion { color: #9d2727; }
-  .table-scroll { overflow: auto; margin: 1.25em 0; border: 1px solid var(--line); border-radius: 8px; }
+  .table-scroll { overflow: auto; max-width: 100%; margin: 1.25em 0; border: 1px solid var(--line); border-radius: 8px; }
   table { border-collapse: collapse; width: 100%; font-size: 14px; }
   td, th { border-bottom: 1px solid var(--line); text-align: left; padding: 8px 12px; min-width: 90px; }
   tbody tr:last-child td { border-bottom: 0; }
@@ -69,7 +70,7 @@
   [data-align="center"] { text-align: center; }
   [data-align="right"] { text-align: right; }
   figure[data-kind="mermaid"] { margin: 1.25em 0; }
-  [data-diagram] { padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: white; cursor: pointer; }
+  [data-diagram] { max-width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: white; cursor: pointer; }
   [data-diagram] img { display: block; max-width: 100%; height: auto; margin: auto; }
   [data-kind="mermaid"] figcaption { color: var(--muted); font-size: 13px; }
   [data-kind="mermaid"] pre { margin: .3em 0 0; }
@@ -81,7 +82,7 @@
   .anchor-button:hover, .anchor[data-marked] > .anchor-button { background: var(--accent-wash); border-color: #e6bdad; }
   :is(td, th, [data-kind="image"]) > .anchor-button { right: 4px; top: 4px; }
   [data-kind="image"] { display: inline-block; vertical-align: middle; max-width: 100%; cursor: pointer; }
-  [data-kind="image"] img { display: block; max-width: 100%; max-height: 540px; border: 1px solid var(--line); border-radius: 8px; object-fit: contain; }
+  [data-kind="image"] img { display: block; max-width: 100%; width: auto; height: auto; max-height: 540px; border: 1px solid var(--line); border-radius: 8px; object-fit: contain; }
   .image-placeholder { display: block; border: 1px dashed var(--line); border-radius: 7px; color: var(--muted); padding: 10px 35px 10px 12px; font-size: 13px; }
   .anchor[data-active-block] { outline: 2px solid #d68b73; outline-offset: 4px; border-radius: 3px; }
   .anchor[data-block-mark]:not([data-active-block]) { outline: 1px solid #e9c2b3; outline-offset: 3px; border-radius: 3px; }
@@ -102,12 +103,13 @@
 </style>
 </head>
 <body>
-<main id="document" data-review-mode="__REVIEW_MODE__"><!--DOCUMENT--></main>
+<main id="document" data-review-mode="__REVIEW_MODE__" data-width="__WIDTH_MODE__"><!--DOCUMENT--></main>
 <button type="button" id="selection-action" hidden>Comentar seleção</button>
 <script nonce="__REVIEW_NONCE__">
   const documentBody = document.querySelector('#document');
   const selectionAction = document.querySelector('#selection-action');
   const textBlocks = [...documentBody.querySelectorAll('[data-text]')];
+  let activeCommentTargets = [];
 
   documentBody.addEventListener('click', event => {
     const link = event.target.closest('[data-file-reference]');
@@ -186,7 +188,7 @@
 
   if (documentBody.dataset.reviewMode === 'document') {
     document.addEventListener('selectionchange', updateSelectionButton);
-    window.addEventListener('scroll', updateSelectionButton, { passive: true });
+    window.addEventListener('scroll', updateSelectionButton, { passive: true, capture: true });
     window.addEventListener('resize', updateSelectionButton);
     selectionAction.addEventListener('mousedown', event => event.preventDefault());
     selectionAction.addEventListener('click', window.commentSelection);
@@ -229,7 +231,94 @@
     return null;
   }
 
+  function activeTargetAnchor(targets) {
+    for (const target of targets) {
+      const block = document.getElementById(target.id);
+      if (!block) continue;
+      if (target.selection) {
+        const text = block.querySelector(':scope > [data-text]');
+        const range = text && rangeFor(text, target.selection);
+        if (range) return range;
+      }
+      return block;
+    }
+    return null;
+  }
+
+  function visibleAnchorElement() {
+    if (window.scrollY <= 0) return null;
+    const candidates = documentBody.querySelectorAll(
+      '[data-kind="heading"], [data-kind="paragraph"], [data-kind="code"], [data-kind="frontMatter"], [data-kind="html"], [data-kind="mermaid"], [data-kind="separator"], tr, li'
+    );
+    for (const element of candidates) {
+      const rect = element.getBoundingClientRect();
+      if (rect.height > 0 && rect.bottom > 16 && rect.top < innerHeight) return element;
+    }
+    return null;
+  }
+
+  function anchorForWidthChange() {
+    const selection = getSelection();
+    if (!selection.isCollapsed && selection.rangeCount) {
+      const range = selection.getRangeAt(0);
+      if (documentBody.contains(range.commonAncestorContainer)) {
+        return { target: range, keepVisible: true };
+      }
+    }
+    const active = activeTargetAnchor(activeCommentTargets);
+    if (active) {
+      const rect = active.getBoundingClientRect();
+      if ((rect.width || rect.height) && rect.bottom > 0 && rect.top < innerHeight) {
+        return { target: active, keepVisible: true };
+      }
+    }
+    const visible = visibleAnchorElement();
+    return visible ? { target: visible, keepVisible: false } : null;
+  }
+
+  function ensureHorizontallyVisible(target) {
+    const node = target instanceof Range ? target.startContainer : target;
+    const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    const container = element?.closest('.table-scroll');
+    if (!container) return;
+    const rect = target.getBoundingClientRect();
+    const bounds = container.getBoundingClientRect();
+    if (!rect.width && !rect.height) return;
+    if (rect.left < bounds.left) {
+      container.scrollLeft += rect.left - bounds.left - 24;
+    } else if (rect.right > bounds.right) {
+      container.scrollLeft += rect.right - bounds.right + 24;
+    }
+  }
+
+  window.setWidthMode = mode => {
+    const normalized = mode === 'full' ? 'full' : 'reading';
+    if (documentBody.dataset.width === normalized) return;
+    const anchor = anchorForWidthChange();
+    const beforeTop = anchor ? anchor.target.getBoundingClientRect().top : null;
+    documentBody.dataset.width = normalized;
+    if (anchor && beforeTop !== null) {
+      const afterRect = anchor.target.getBoundingClientRect();
+      if (afterRect.width || afterRect.height) {
+        const deltaY = afterRect.top - beforeTop;
+        if (Math.abs(deltaY) > 0.5) window.scrollBy(0, deltaY);
+      }
+      if (anchor.keepVisible) {
+        ensureHorizontallyVisible(anchor.target);
+        const settled = anchor.target.getBoundingClientRect();
+        if ((settled.width || settled.height) && (settled.top < 48 || settled.bottom > innerHeight - 24)) {
+          window.scrollBy(0, settled.top - Math.max(64, innerHeight * 0.35));
+        }
+      }
+    }
+    if (documentBody.dataset.reviewMode === 'document') {
+      updateSelectionButton();
+      requestAnimationFrame(updateSelectionButton);
+    }
+  };
+
   window.paintComments = (comments, active, jump) => {
+    activeCommentTargets = active;
     for (const element of documentBody.querySelectorAll('[data-marked], [data-active-block]')) {
       delete element.dataset.marked;
       delete element.dataset.blockMark;
@@ -264,7 +353,7 @@
       CSS.highlights.set('review-active', new Highlight(...activeRanges));
     }
     if (jump && active.length) {
-      document.getElementById(active[0].id)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      document.getElementById(active[0].id)?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
     }
   };
 </script>

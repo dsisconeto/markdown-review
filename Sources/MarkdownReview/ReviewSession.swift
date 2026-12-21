@@ -179,6 +179,29 @@ final class ReviewFile {
     }
 }
 
+enum MarkdownWidthMode: String, Equatable {
+    case reading
+    case full
+
+    var nextActionTitle: String {
+        switch self {
+        case .reading: "Largura total"
+        case .full: "Largura de leitura"
+        }
+    }
+
+    var nextActionSymbol: String {
+        switch self {
+        case .reading: "arrow.down.left.and.arrow.up.right"
+        case .full: "arrow.up.right.and.arrow.down.left"
+        }
+    }
+
+    mutating func toggle() {
+        self = self == .reading ? .full : .reading
+    }
+}
+
 @MainActor @Observable
 final class ReviewSession {
     let files: [ReviewFile]
@@ -190,6 +213,7 @@ final class ReviewSession {
     var activeFile: ReviewFile? {
         didSet { search.activeFileChanged(in: self) }
     }
+    private(set) var markdownWidth: MarkdownWidthMode = .reading
     let search = SessionSearch()
     var generalComment = ""
     let liveDirectory: URL?
@@ -231,6 +255,19 @@ final class ReviewSession {
 
     var searchOrder: [String] {
         tree.isEmpty ? allFiles.map(\.id) : tree.flatMap(\.fileIDs)
+    }
+
+    var showsMarkdownWidthToggle: Bool {
+        activeFile?.document.format == .markdown
+    }
+
+    func effectiveMarkdownWidth(for file: ReviewFile) -> MarkdownWidthMode {
+        file.document.format == .markdown ? markdownWidth : .reading
+    }
+
+    func toggleMarkdownWidth() {
+        guard showsMarkdownWidthToggle else { return }
+        markdownWidth.toggle()
     }
 
     func receiveSearchIndex(_ blocks: [[String]]?, requestID: UUID, from file: ReviewFile, revision: Int) {
