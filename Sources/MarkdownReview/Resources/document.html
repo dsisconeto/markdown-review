@@ -145,7 +145,7 @@
   [data-align="center"] { text-align: center; }
   [data-align="right"] { text-align: right; }
   figure[data-kind="mermaid"] { margin: 1.25em 0; }
-  [data-diagram] { max-width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--diagram); cursor: pointer; }
+  [data-diagram] { position: relative; max-width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--diagram); cursor: pointer; }
   [data-diagram] img { display: block; max-width: 100%; height: auto; margin: auto; }
   [data-kind="mermaid"] figcaption { color: var(--muted); font-size: 13px; }
   [data-kind="mermaid"] pre { margin: .3em 0 0; }
@@ -158,6 +158,9 @@
   :is(td, th, [data-kind="image"]) > .anchor-button { right: 4px; top: 4px; }
   [data-kind="image"] { display: inline-block; vertical-align: middle; max-width: 100%; cursor: pointer; }
   [data-kind="image"] img { display: block; max-width: 100%; width: auto; height: auto; max-height: 540px; border: 1px solid var(--line); border-radius: 8px; object-fit: contain; }
+  .expand-button { position: absolute; z-index: 2; top: 4px; right: 32px; padding: 3px 8px; border: 1px solid var(--anchor-border); border-radius: 5px; background: var(--paper); color: var(--ink); font: 12px/1.4 -apple-system, sans-serif; cursor: pointer; }
+  [data-diagram] > .expand-button { top: 6px; right: 6px; }
+  main[data-review-mode="read-only"] [data-kind="image"] > .expand-button { right: 4px; }
   .image-placeholder { display: block; border: 1px dashed var(--line); border-radius: 7px; color: var(--muted); padding: 10px 35px 10px 12px; font-size: 13px; }
   .anchor[data-active-block] { outline: 2px solid var(--active-outline); outline-offset: 4px; border-radius: 3px; }
   .anchor[data-block-mark]:not([data-active-block]) { outline: 1px solid var(--saved-outline); outline-offset: 3px; border-radius: 3px; }
@@ -278,6 +281,41 @@
       if (visual && getSelection().isCollapsed) openComment([{ id: visual.closest('.anchor').id }]);
     });
   }
+  // Controls are installed only after an image has loaded. Mermaid previews are
+  // added asynchronously in an isolated content world, so observe DOM changes.
+  function addExpandControl(image) {
+    if (!image.complete || !image.naturalWidth || !image.naturalHeight) return;
+    const diagram = image.closest('[data-diagram]');
+    const host = diagram || image.closest('[data-kind="image"]');
+    if (!host || host.querySelector(':scope > .expand-button')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'expand-button';
+    button.textContent = 'Expandir';
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const src = image.currentSrc || image.src;
+      const title = diagram ? 'Diagrama Mermaid' : (image.dataset.viewerTitle?.trim() || 'Imagem');
+      const width = Number(image.getAttribute('width')) || image.naturalWidth;
+      const height = Number(image.getAttribute('height')) || image.naturalHeight;
+      window.webkit.messageHandlers.expandMedia.postMessage({ src, title, width, height });
+    });
+    host.append(button);
+  }
+  function prepareImages(root) {
+    if (root.nodeType !== Node.ELEMENT_NODE) return;
+    const images = root.matches('img') ? [root] : root.querySelectorAll('img');
+    for (const image of images) {
+      if (image.complete) addExpandControl(image);
+      else image.addEventListener('load', () => addExpandControl(image), { once: true });
+    }
+  }
+  prepareImages(documentBody);
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) prepareImages(node);
+  }).observe(documentBody, { childList: true, subtree: true });
+
   documentBody.addEventListener('error', event => {
     if (event.target.tagName !== 'IMG') return;
     const placeholder = document.createElement('span');

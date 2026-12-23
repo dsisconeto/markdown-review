@@ -98,6 +98,7 @@ struct DocumentCanvas: NSViewRepresentable {
         ))
         configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "documentReady")
         configuration.userContentController.add(context.coordinator, name: "fileReferences")
+        configuration.userContentController.add(context.coordinator, name: "expandMedia")
         if reader != nil {
             configuration.userContentController.add(context.coordinator, name: "readerLinks")
             configuration.userContentController.add(context.coordinator, name: "readerScroll")
@@ -161,7 +162,9 @@ struct DocumentCanvas: NSViewRepresentable {
         coordinator.stopSearch()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "anchors")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "documentReady", contentWorld: .defaultClient)
+        coordinator.closeMedia()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "fileReferences")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "expandMedia")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerLinks")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerScroll")
     }
@@ -170,6 +173,7 @@ struct DocumentCanvas: NSViewRepresentable {
         weak var canvas: ReviewWebCanvas?
         weak var file: ReviewFile?
         private let openReference: (SourceReference) -> Void
+        private var mediaView: WKWebView?
         private var saved: [CanvasTarget] = []
         private var active: [CanvasTarget] = []
         private var jumpRequest = 0
@@ -195,6 +199,14 @@ struct DocumentCanvas: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame else { return }
+            if message.name == "closeMedia" {
+                closeMedia()
+                return
+            }
+            if message.name == "expandMedia", let payload = message.body as? [String: Any] {
+                showMedia(payload)
+                return
+            }
             if message.name == "documentReady" {
                 canvas?.revealAfterPaint()
                 return
@@ -216,6 +228,41 @@ struct DocumentCanvas: NSViewRepresentable {
             }
             guard let anchors = try? JSONDecoder().decode([CanvasTarget].self, from: Data(json.utf8)) else { return }
             file?.startComment(anchors)
+        }
+
+        private func showMedia(_ payload: [String: Any]) {
+            guard let source = payload["src"] as? String,
+                  let url = URL(string: source), ["data", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let title = payload["title"] as? String,
+                  let width = payload["width"] as? Double, width.isFinite, width > 0,
+                  let height = payload["height"] as? Double, height.isFinite, height > 0,
+                  let container = canvas?.window?.contentView,
+                  let template = DocumentCanvas.resource("media-viewer", withExtension: "html"),
+                  let page = try? String(contentsOf: template, encoding: .utf8),
+                  let data = try? JSONSerialization.data(withJSONObject: [
+                    "src": source, "title": title, "width": width, "height": height
+                  ]) else { return }
+            closeMedia()
+            let nonce = UUID().uuidString
+            let html = page.replacingOccurrences(of: "__VIEWER_NONCE__", with: nonce)
+                .replacingOccurrences(of: "__VIEWER_DATA__", with: data.base64EncodedString())
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = .nonPersistent()
+            configuration.userContentController.add(self, name: "closeMedia")
+            let viewer = WKWebView(frame: container.bounds, configuration: configuration)
+            viewer.autoresizingMask = [.width, .height]
+            viewer.allowsLinkPreview = false
+            container.addSubview(viewer, positioned: .above, relativeTo: nil)
+            mediaView = viewer
+            viewer.loadHTMLString(html, baseURL: nil)
+        }
+
+        func closeMedia() {
+            guard let viewer = mediaView else { return }
+            viewer.configuration.userContentController.removeScriptMessageHandler(forName: "closeMedia")
+            viewer.stopLoading()
+            viewer.removeFromSuperview()
+            mediaView = nil
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

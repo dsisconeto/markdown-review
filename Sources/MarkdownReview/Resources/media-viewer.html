@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https:; script-src 'nonce-__VIEWER_NONCE__'; style-src 'nonce-__VIEWER_NONCE__'; base-uri 'none'; form-action 'none'">
+<style nonce="__VIEWER_NONCE__">
+  :root { color-scheme: light dark; --paper: #fcfbf8; --ink: #29241f; --line: #cdbeb4; --toolbar: #f5f2ef; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #242220; --ink: #f0ebe3; --line: #6a5a4d; --toolbar: #302d2a; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; }
+  body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 13px -apple-system, sans-serif; }
+  header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--toolbar); border-bottom: 1px solid var(--line); }
+  h1 { flex: 1; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+  button, output { flex: none; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: var(--paper); font: inherit; }
+  button { cursor: pointer; } button:hover { filter: brightness(.95); }
+  output { min-width: 55px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+  #viewport { flex: 1; min-height: 0; overflow: auto; }
+  #stage { width: max-content; height: max-content; min-width: 100%; min-height: 100%; padding: 16px; display: flex; align-items: center; justify-content: center; }
+  img { display: block; flex: none; max-width: none; max-height: none; }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><button id="minus" type="button" aria-label="Diminuir zoom">−</button><output id="zoom"></output><button id="plus" type="button" aria-label="Aumentar zoom">+</button><button id="fit" type="button">Ajustar</button><button id="close" type="button">Fechar</button></header>
+<div id="viewport"><div id="stage"><img id="media" alt=""></div></div>
+<script nonce="__VIEWER_NONCE__">
+  const bytes = Uint8Array.from(atob('__VIEWER_DATA__'), c => c.charCodeAt(0));
+  const item = JSON.parse(new TextDecoder().decode(bytes));
+  const viewport = document.querySelector('#viewport');
+  const image = document.querySelector('#media');
+  const output = document.querySelector('#zoom');
+  document.querySelector('#title').textContent = item.title;
+  image.alt = item.title;
+  image.src = item.src;
+  let scale = 1;
+  let fitted = true;
+  function paint() {
+    image.style.width = (item.width * scale) + 'px';
+    image.style.height = (item.height * scale) + 'px';
+    output.textContent = Math.round(scale * 100) + '%';
+  }
+  function fit() {
+    fitted = true;
+    scale = Math.min(1, Math.max(1, viewport.clientWidth - 32) / item.width, Math.max(1, viewport.clientHeight - 32) / item.height);
+    paint();
+    viewport.scrollTo(0, 0);
+  }
+  function zoom(factor) {
+    fitted = false;
+    scale = Math.max(0.01, Math.min(16, scale * factor));
+    paint();
+  }
+  document.querySelector('#minus').addEventListener('click', () => zoom(1 / 1.25));
+  document.querySelector('#plus').addEventListener('click', () => zoom(1.25));
+  document.querySelector('#fit').addEventListener('click', fit);
+  document.querySelector('#close').addEventListener('click', () => window.webkit.messageHandlers.closeMedia.postMessage(null));
+  new ResizeObserver(() => { if (fitted) fit(); }).observe(viewport);
+  fit();
+</script>
+</body>
+</html>
