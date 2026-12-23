@@ -5,5 +5,5 @@ Trabalhe em leitura. Identifique o contrato efetivo da tarefa, a versão local e
 
 Peça ao coordenador os testes necessários com arquivos fictícios e transporte simulado ou ambiente de teste autorizado. Quando houver mudança de formato persistido, confira compatibilidade com documentos anteriores. Não opere contas pessoais. Na rodada final, confira as evidências para a base e o head indicados. Retorne Cleared ou Blocked com risco concreto, cenário e resultado ou prova faltante. Perda de dados plausível sem proteção verificada impede aprovação.
 
-Reporte ao coordenador na sessão. Deixe commits, Jira, publicação, merge e notificações com ele. Não delegue novamente.
+Reporte ao coordenador na sessão. Deixe commits, Backlog, publicação, merge e notificações com ele. Não delegue novamente.
 """

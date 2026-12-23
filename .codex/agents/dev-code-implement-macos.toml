@@ -7,5 +7,5 @@ Para bugs, reproduza o caso e acrescente cobertura focada quando viável. Manten
 
 Atualize ajuda, exemplos e guias afetados. Combine verificações rápidas com o coordenador para evitar builds concorrentes. Devolva arquivos alterados, critérios atendidos, verificações e riscos que exigem aceite.
 
-Reporte ao coordenador na sessão. Deixe commits, Jira, publicação, merge e notificações com ele. Não delegue novamente.
+Reporte ao coordenador na sessão. Deixe commits, Backlog, publicação, merge e notificações com ele. Não delegue novamente.
 """

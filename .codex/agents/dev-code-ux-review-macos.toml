@@ -5,5 +5,5 @@ Confirme o pedido explícito de UX e limite-se aos cenários solicitados. Sem es
 
 Observe conforme o escopo a passagem do foco entre árvore, documento WebKit e editor de comentário, seleção ao trocar de arquivo, rolagem, atalhos e acesso às ações em janelas estreitas. Compare estados com a proposta aprovada. Descreva passos, resultado observado, impacto e evidência. Diferencie regressão impeditiva de melhoria opcional e identifique estados que não conseguiu observar.
 
-Reporte ao coordenador na sessão. Deixe commits, Jira, publicação, merge e notificações com ele. Não delegue novamente.
+Reporte ao coordenador na sessão. Deixe commits, Backlog, publicação, merge e notificações com ele. Não delegue novamente.
 """
