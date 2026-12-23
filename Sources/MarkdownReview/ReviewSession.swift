@@ -110,10 +110,12 @@ final class ReviewFile {
 
     func startComment(_ anchors: [CanvasTarget]) {
         let targets = document.resolve(anchors)
-        guard !targets.isEmpty, draft == nil else { return }
-        sourceLocation = nil
-        draftText = ""
-        draft = Draft(existing: nil, anchors: anchors, targets: targets)
+        guard !targets.isEmpty else { return }
+        if draft == nil {
+            sourceLocation = nil
+            draftText = ""
+            draft = Draft(existing: nil, anchors: anchors, targets: targets)
+        }
         onStartComment?()
     }
 
@@ -234,7 +236,9 @@ final class ReviewSession {
     var activeFile: ReviewFile? {
         didSet { search.activeFileChanged(in: self) }
     }
-    private(set) var markdownWidth: MarkdownWidthMode = .reading
+    private(set) var markdownWidth: MarkdownWidthMode = .full
+    var feedbackSidebarVisible = true
+    var showsFieldsSidebar = true
     let search = SessionSearch()
     var generalComment = ""
     let liveDirectory: URL?
@@ -274,6 +278,13 @@ final class ReviewSession {
         initialValues = fieldValues
         lastExport = Array(repeating: [], count: files.count)
         lastFindingsExport = files.flatMap(\.findings).map(\.result)
+        for file in files {
+            file.onStartComment = { [weak self, weak file] in
+                guard let self, let file, activeFile === file else { return }
+                feedbackSidebarVisible = true
+                showsFieldsSidebar = false
+            }
+        }
     }
 
     var searchOrder: [String] {

@@ -6,6 +6,7 @@ struct LocalReaderView: View {
     @Bindable var reader: LocalReader
     let open: () -> Void
     let openOutside: (URL, String?) -> Void
+    @State private var navigationVisible = true
 
     private let panel = ReviewPalette.color(light: 0xf7f3ed, dark: 0x302d2a)
     private let accent = ReviewPalette.color(light: 0x9c3b1f, dark: 0xffa384)
@@ -14,22 +15,16 @@ struct LocalReaderView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            HStack(spacing: 0) {
-                if showsTree || reader.activeFile?.document.sections.isEmpty == false {
-                    sidebar
-                        .frame(width: 220)
-                        .background(panel)
-                    Divider()
-                }
+            DocumentSidebarLayout(
+                showsNavigation: navigationVisible && hasNavigation,
+                showsFeedback: reader.commentsVisible && reader.activeFile != nil,
+                panelColor: panel,
+                initialFeedbackWidth: 305
+            ) {
+                sidebar
+            } document: {
                 if let file = reader.activeFile {
                     canvas(file)
-                    if reader.commentsVisible {
-                        Divider()
-                        comments(file)
-                            .id(file.id)
-                            .frame(width: 305)
-                            .background(panel)
-                    }
                 } else {
                     ContentUnavailableView {
                         Label(reader.loadFailed ? "Não foi possível ler a aula" : "Nenhum Markdown nesta pasta",
@@ -38,6 +33,10 @@ struct LocalReaderView: View {
                         Button("Abrir…", action: open)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } feedback: {
+                if let file = reader.activeFile {
+                    comments(file).id(file.id)
                 }
             }
         }
@@ -62,6 +61,14 @@ struct LocalReaderView: View {
 
     private var toolbar: some View {
         HStack(spacing: 14) {
+            if hasNavigation {
+                let label = navigationVisible ? "Ocultar navegação" : "Mostrar navegação"
+                Button(label, systemImage: DocumentSidebar.navigation.symbol) { navigationVisible.toggle() }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(navigationVisible ? accent : Color.primary)
+                    .accessibilityIdentifier("navigation-sidebar-toggle")
+                    .help(label)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text("Markdown Review").font(.system(size: 10, weight: .medium, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -90,6 +97,7 @@ struct LocalReaderView: View {
                     Label(file.canCommentInDocument ? "Comentários (\(file.entries.count))" : "Comentários", systemImage: "bubble")
                 }
                 .toggleStyle(.button)
+                .accessibilityIdentifier("feedback-sidebar-toggle")
             }
         }
         .padding(.horizontal, 18)
@@ -97,6 +105,7 @@ struct LocalReaderView: View {
     }
 
     private var showsTree: Bool { reader.library.root != nil || reader.library.nodes.count > 1 }
+    private var hasNavigation: Bool { showsTree || reader.activeFile?.document.sections.isEmpty == false }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -148,13 +157,12 @@ struct LocalReaderView: View {
     private func canvas(_ file: ReviewFile) -> some View {
         DocumentCanvas(
             file: file, commentsEnabled: file.canCommentInDocument, saved: file.allAnchors, active: file.activeAnchors,
-            jumpRequest: file.jumpRequest, location: nil,
+            jumpRequest: file.jumpRequest, location: nil, widthMode: .full,
             reader: .init(request: reader.position, link: { reader.link($0, in: file, scroll: $1) },
                           scrolled: { reader.scrolled($0, in: file) }),
             openReference: { _ in }
         )
         .id(file.id)
-        .frame(minWidth: 350, maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder private func comments(_ file: ReviewFile) -> some View {
