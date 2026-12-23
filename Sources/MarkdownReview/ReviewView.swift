@@ -576,19 +576,13 @@ private struct FindingCard: View {
             .help("Mostrar o achado no documento")
 
             if let options = interaction?.findingActions {
-                ViewThatFits(in: .horizontal) {
-                    choices(options).pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
-                    choices(options).pickerStyle(.menu)
-                }
-                .labelsHidden()
+                adaptivePicker(choices(options))
             } else {
-                Picker("Decisão", selection: $finding.decision) {
+                adaptivePicker(Picker("Decisão", selection: $finding.decision) {
                     Text("Pendente").tag(nil as CodeReviewResult.Decision?)
                     Text("Aprovar").tag(Optional.some(CodeReviewResult.Decision.approved))
                     Text("Dispensar").tag(Optional.some(CodeReviewResult.Decision.dismissed))
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                })
             }
 
             if interaction.map({ $0.comments?.findings == true }) ?? true {
@@ -609,6 +603,14 @@ private struct FindingCard: View {
         .padding(12)
         .background(paper, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(line).allowsHitTesting(false))
+    }
+
+    private func adaptivePicker<Choices: View>(_ picker: Choices) -> some View {
+        ViewThatFits(in: .horizontal) {
+            picker.pickerStyle(.segmented).fixedSize(horizontal: true, vertical: false)
+            picker.pickerStyle(.menu)
+        }
+        .labelsHidden()
     }
 
     private func choices(_ options: [ReviewInteraction.Option]) -> some View {
