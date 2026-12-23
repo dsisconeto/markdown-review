@@ -175,8 +175,9 @@ struct DocumentCanvas: NSViewRepresentable {
         weak var canvas: ReviewWebCanvas?
         weak var file: ReviewFile?
         private let openReference: (SourceReference) -> Void
-        private var mediaExpanded = false
-        private var originalWebLayerZ: CGFloat = 0
+        private var mediaWindow: MediaOverlayWindow?
+        private var mediaObservers: [NSObjectProtocol] = []
+        private weak var mediaParent: NSWindow?
         private var saved: [CanvasTarget] = []
         private var active: [CanvasTarget] = []
         private var jumpRequest = 0
@@ -234,25 +235,47 @@ struct DocumentCanvas: NSViewRepresentable {
         }
 
         private func showMedia() {
-            guard !mediaExpanded, let canvas, let container = canvas.window?.contentView else { return }
+            guard mediaWindow == nil, let canvas, let parent = canvas.window,
+                  let container = parent.contentView else { return }
+            let frame = parent.convertToScreen(container.convert(container.bounds, to: nil))
+            let overlay = MediaOverlayWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            overlay.isReleasedWhenClosed = false
+            overlay.hasShadow = false
+            overlay.backgroundColor = .windowBackgroundColor
+            overlay.collectionBehavior = [.transient, .ignoresCycle]
             let webView = canvas.webView
-            mediaExpanded = true
             webView.removeFromSuperview()
-            webView.frame = container.bounds
-            webView.wantsLayer = true
-            originalWebLayerZ = webView.layer?.zPosition ?? 0
-            webView.layer?.zPosition = 10000
+            webView.frame = overlay.contentView?.bounds ?? .zero
             webView.autoresizingMask = [.width, .height]
-            container.addSubview(webView, positioned: .above, relativeTo: nil)
+            overlay.contentView?.addSubview(webView)
+            mediaWindow = overlay
+            mediaParent = parent
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                mediaObservers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.resizeMedia() }
+                })
+            }
+            parent.addChildWindow(overlay, ordered: .above)
+            overlay.makeKeyAndOrderFront(nil)
+        }
+
+        private func resizeMedia() {
+            guard let parent = mediaParent, let container = parent.contentView, let overlay = mediaWindow else { return }
+            overlay.setFrame(parent.convertToScreen(container.convert(container.bounds, to: nil)), display: true)
         }
 
         func closeMedia() {
-            guard mediaExpanded, let canvas else { return }
-            mediaExpanded = false
+            guard let overlay = mediaWindow else { return }
+            mediaWindow = nil
+            for observer in mediaObservers { NotificationCenter.default.removeObserver(observer) }
+            mediaObservers.removeAll()
+            mediaParent?.removeChildWindow(overlay)
+            overlay.orderOut(nil)
+            mediaParent = nil
+            guard let canvas else { return }
             let webView = canvas.webView
             webView.removeFromSuperview()
             webView.frame = canvas.bounds
-            webView.layer?.zPosition = originalWebLayerZ
             webView.autoresizingMask = [.width, .height]
             canvas.addSubview(webView, positioned: .below, relativeTo: nil)
             webView.evaluateJavaScript("window.finishClosingMedia?.()")
@@ -434,4 +457,10 @@ func packageResourceURL(_ name: String, _ ext: String) -> URL? {
     #else
     nil
     #endif
+}
+
+// A child window composites above SwiftUI's hosted layers while remaining tied to
+// the review window. The original WebKit view is reused to keep loaded media.
+private final class MediaOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
 }
