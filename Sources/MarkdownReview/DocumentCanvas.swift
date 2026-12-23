@@ -234,7 +234,7 @@ struct DocumentCanvas: NSViewRepresentable {
             file?.startComment(anchors)
         }
 
-        private func showMedia() {
+        func showMedia() {
             guard mediaWindow == nil, let canvas, let parent = canvas.window,
                   let container = parent.contentView else { return }
             let frame = parent.convertToScreen(container.convert(container.bounds, to: nil))

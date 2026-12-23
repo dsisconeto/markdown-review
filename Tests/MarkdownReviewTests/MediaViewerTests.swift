@@ -1,6 +1,7 @@
 import AppKit
 import WebKit
 import XCTest
+@testable import ReviewCore
 @testable import MarkdownReview
 
 @MainActor
@@ -81,6 +82,48 @@ final class MediaViewerTests: XCTestCase {
         _ = try await view.evaluateJavaScript("window.finishClosingMedia()")
         let restored = try await view.evaluateJavaScript("document.querySelector('#media-viewer').hidden && document.querySelector('[data-kind=image] img') === window.originalImage && window.originalImage.style.position === ''") as? Bool
         XCTAssertEqual(restored, true)
+    }
+
+    func testActualChildWindowTracksResizeAndViewportReachesFarEdge() async throws {
+        let snapshot = try ReviewSnapshot(url: URL(fileURLWithPath: "/tmp/fixture.md"), bytes: Data("# Test".utf8),
+            inlineTitle: nil, format: .markdown, language: nil, firstLine: nil, imageByteLimit: 0, resolve: { _ in nil })
+        let file = ReviewFile(document: try MarkdownDocument(snapshot: snapshot))
+        let canvas = ReviewWebCanvas(configuration: WKWebViewConfiguration(), lightBackground: 0xfcfbf8)
+        let parent = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 600, height: 400), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        parent.contentView?.addSubview(canvas)
+        canvas.frame = parent.contentView!.bounds
+        canvas.autoresizingMask = [.width, .height]
+        let coordinator = DocumentCanvas.Coordinator(file: file, widthMode: .reading, reader: nil, openReference: { _ in })
+        coordinator.canvas = canvas
+        let handler = Handler()
+        for name in ["fileReferences", "anchors", "expandMedia", "closeMedia"] { canvas.webView.configuration.userContentController.add(handler, name: name) }
+        let body = "<span class=\"anchor\" data-kind=\"image\"><img width=\"2000\" height=\"1000\" src=\"\(image)\"></span>"
+        let html = DocumentCanvas.renderPage(template: try template(), body: body, nonce: "test", hasDiagrams: false, commentsEnabled: false, widthMode: .reading)
+        let navigation = Navigation()
+        await load(html, into: canvas.webView, navigation: navigation)
+        parent.orderFront(nil)
+        try await Task.sleep(for: .milliseconds(100))
+        _ = try await canvas.webView.evaluateJavaScript("document.querySelector('.expand-button').click()")
+        coordinator.showMedia()
+        let child = try XCTUnwrap(parent.childWindows?.first)
+        let initial = try await canvas.webView.evaluateJavaScript("document.querySelector('#media-zoom').textContent") as? String
+        parent.setContentSize(NSSize(width: 800, height: 500))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(child.frame.width, parent.contentView!.bounds.width, accuracy: 1)
+        let resized = try await canvas.webView.evaluateJavaScript("document.querySelector('#media-zoom').textContent") as? String
+        XCTAssertNotEqual(initial, resized)
+        _ = try await canvas.webView.evaluateJavaScript("document.querySelector('#media-plus').click()")
+        let manual = try await canvas.webView.evaluateJavaScript("document.querySelector('#media-zoom').textContent") as? String
+        parent.setContentSize(NSSize(width: 700, height: 450))
+        try await Task.sleep(for: .milliseconds(200))
+        let preserved = try await canvas.webView.evaluateJavaScript("document.querySelector('#media-zoom').textContent") as? String
+        XCTAssertEqual(manual, preserved)
+        _ = try await canvas.webView.evaluateJavaScript("for (let i=0;i<8;i++) document.querySelector('#media-plus').click(); const v=document.querySelector('#media-viewport'); v.scrollLeft=v.scrollWidth; v.scrollTop=v.scrollHeight")
+        try await Task.sleep(for: .milliseconds(100))
+        let reached = try await canvas.webView.evaluateJavaScript("(() => { const v=document.querySelector('#media-viewport'); const i=document.querySelector('[data-kind=image] img').getBoundingClientRect(); const b=v.getBoundingClientRect(); return v.scrollLeft > 0 && v.scrollTop > 0 && Math.abs(i.right - (b.left + v.clientWidth - 16)) < 2 && Math.abs(i.bottom - (b.top + v.clientHeight - 16)) < 2; })()") as? Bool
+        XCTAssertEqual(reached, true)
+        coordinator.closeMedia()
+        parent.orderOut(nil)
     }
 
     func testSelectionOffsetsExcludeInlineExpandButton() async throws {
