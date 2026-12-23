@@ -532,7 +532,7 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
         window.title = session.title
         window.titleVisibility = .hidden
         window.minSize = formOnly ? NSSize(width: 480, height: 360)
-            : NSSize(width: hasSidebar ? 978 : 795, height: 490)
+            : NSSize(width: 795, height: 490)
         window.contentView = NSHostingView(rootView: ReviewView(
             session: session, open: open,
             finish: { [weak session, weak window] in session?.finish(in: window) },
@@ -569,7 +569,7 @@ private final class LocalReaderWindow: NSWindowController, NSWindowDelegate {
         )
         super.init(window: window)
         window.title = reader.title
-        window.minSize = NSSize(width: 900, height: 490)
+        window.minSize = NSSize(width: 795, height: 490)
         window.contentView = NSHostingView(rootView: LocalReaderView(reader: reader, open: open, openOutside: openOutside))
         window.delegate = self
         window.center()

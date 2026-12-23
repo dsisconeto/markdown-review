@@ -9,7 +9,7 @@ struct DocumentCanvas: NSViewRepresentable {
     let active: [CanvasTarget]
     let jumpRequest: Int
     let location: SourceReference?
-    var widthMode: MarkdownWidthMode = .reading
+    let widthMode: MarkdownWidthMode
     var reader: ReaderActions? = nil
     var search = SessionSearch.CanvasState.empty
     var searchRequest: SessionSearch.IndexRequest?

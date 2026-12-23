@@ -38,50 +38,44 @@ final class MarkdownWidthTests: XCTestCase {
             interaction: nil
         )
 
-        XCTAssertEqual(session.markdownWidth, .reading)
-        XCTAssertTrue(session.showsMarkdownWidthToggle)
-        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[0]), .reading)
-
-        session.toggleMarkdownWidth()
         XCTAssertEqual(session.markdownWidth, .full)
+        XCTAssertTrue(session.showsMarkdownWidthToggle)
         XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[0]), .full)
 
-        // Troca para outro Markdown (reading) e referência Markdown: mantém largura total.
+        session.toggleMarkdownWidth()
+        XCTAssertEqual(session.markdownWidth, .reading)
+        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[0]), .reading)
+
         session.activeFile = session.allFiles[1]
         XCTAssertTrue(session.showsMarkdownWidthToggle)
-        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[1]), .full)
+        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[1]), .reading)
 
         session.activeFile = session.allFiles[2]
         XCTAssertTrue(session.showsMarkdownWidthToggle)
-        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[2]), .full)
+        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[2]), .reading)
 
-        // Troca para código: botão oculto, largura efetiva padrão, escolha da janela preservada.
         session.activeFile = session.allFiles[3]
         XCTAssertFalse(session.showsMarkdownWidthToggle)
         XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[3]), .reading)
         session.toggleMarkdownWidth()
-        XCTAssertEqual(session.markdownWidth, .full)
+        XCTAssertEqual(session.markdownWidth, .reading)
 
-        // Troca para texto simples: botão oculto, largura efetiva padrão.
         session.activeFile = session.allFiles[4]
         XCTAssertFalse(session.showsMarkdownWidthToggle)
         XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[4]), .reading)
 
-        // Volta para Markdown: recupera largura total da janela.
         session.activeFile = session.allFiles[0]
         XCTAssertTrue(session.showsMarkdownWidthToggle)
-        XCTAssertEqual(session.markdownWidth, .full)
-        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[0]), .full)
+        XCTAssertEqual(session.markdownWidth, .reading)
+        XCTAssertEqual(session.effectiveMarkdownWidth(for: session.allFiles[0]), .reading)
 
-        // Nova janela/revisão começa sempre em largura de leitura.
         let freshSession = ReviewSession(
             documents: [primary], reading: [], references: [],
             responseURL: nil, codeReview: false, interaction: nil
         )
-        XCTAssertEqual(freshSession.markdownWidth, .reading)
+        XCTAssertEqual(freshSession.markdownWidth, .full)
         XCTAssertTrue(freshSession.showsMarkdownWidthToggle)
 
-        // Sessão sem documento ativo (interação apenas formulário) oculta o botão.
         let formOnlySession = ReviewSession(
             documents: [], reading: [], references: [],
             responseURL: nil, codeReview: false, interaction: nil
@@ -111,42 +105,79 @@ final class MarkdownWidthTests: XCTestCase {
         XCTAssertTrue(session.liveFrozen)
 
         session.toggleMarkdownWidth()
-        XCTAssertEqual(session.markdownWidth, .full)
+        XCTAssertEqual(session.markdownWidth, .reading)
         XCTAssertTrue(session.liveFrozen)
         XCTAssertEqual(session.decision, .approved)
         XCTAssertEqual(file.document.identity.sha256, originalHash)
         XCTAssertFalse(FileManager.default.fileExists(atPath: LiveReview.feedbackURL(in: directory).path))
 
-        // Atualização ao vivo (reload + retomar) mantém o modo escolhido.
         let updated = try makeDocument("/fixtures/live.md", format: .markdown, contents: "# Plano\n\nVersão 2.\n")
         file.reload(updated)
         session.toggleLiveFreeze()
         XCTAssertFalse(session.liveFrozen)
-        XCTAssertEqual(session.markdownWidth, .full)
-        XCTAssertEqual(session.effectiveMarkdownWidth(for: file), .full)
+        XCTAssertEqual(session.markdownWidth, .reading)
+        XCTAssertEqual(session.effectiveMarkdownWidth(for: file), .reading)
         XCTAssertEqual(session.decision, .approved)
         XCTAssertFalse(FileManager.default.fileExists(atPath: LiveReview.feedbackURL(in: directory).path))
     }
 
     func testHeaderLayoutCollapsesWidthTitleWhenSpaceIsTight() {
         XCTAssertTrue(ReviewHeaderLayout.showsWidthButtonTitle(
-            headerWidth: 1100, hasLiveControls: false, hasReviewActions: true
+            headerWidth: 1100, hasLiveControls: false, hasReviewActions: true, sidebarControlCount: 2
         ))
         XCTAssertFalse(ReviewHeaderLayout.showsWidthButtonTitle(
-            headerWidth: 650, hasLiveControls: false, hasReviewActions: true
+            headerWidth: 795, hasLiveControls: false, hasReviewActions: true, sidebarControlCount: 2
         ))
         XCTAssertFalse(ReviewHeaderLayout.showsWidthButtonTitle(
-            headerWidth: 795, hasLiveControls: true, hasReviewActions: true
+            headerWidth: 900, hasLiveControls: true, hasReviewActions: true, sidebarControlCount: 2
         ))
         XCTAssertTrue(ReviewHeaderLayout.showsWidthButtonTitle(
-            headerWidth: 900, hasLiveControls: true, hasReviewActions: true
+            headerWidth: 950, hasLiveControls: true, hasReviewActions: true, sidebarControlCount: 2
         ))
         XCTAssertTrue(ReviewHeaderLayout.showsWidthButtonTitle(
-            headerWidth: 650, hasLiveControls: false, hasReviewActions: false
+            headerWidth: 650, hasLiveControls: false, hasReviewActions: false, sidebarControlCount: 2
         ))
         XCTAssertFalse(ReviewHeaderLayout.showsWidthButtonTitle(
-            headerWidth: 480, hasLiveControls: false, hasReviewActions: false
+            headerWidth: 480, hasLiveControls: false, hasReviewActions: false, sidebarControlCount: 0
         ))
+    }
+
+    @MainActor
+    func testInlineCommentRevealsSidebarWithoutRetargetingHiddenDraft() throws {
+        let first = try makeDocument("/fixtures/first.md", format: .markdown, contents: "# Plan ☀️\n\n## Next")
+        let second = try makeDocument("/fixtures/second.md", format: .markdown, contents: "# Another plan")
+        let session = ReviewSession(
+            documents: [first, second], reading: [], references: [],
+            responseURL: nil, codeReview: false, interaction: nil
+        )
+        let file = try XCTUnwrap(session.activeFile)
+        let quote = "Plan ☀️"
+        let selection = CanvasTarget(id: first.sections[0].id, selection: .init(
+            startUTF16: 0, endUTF16: quote.utf16.count, quote: quote
+        ))
+
+        XCTAssertTrue(session.feedbackSidebarVisible)
+        session.feedbackSidebarVisible = false
+        file.startComment([selection])
+        XCTAssertTrue(session.feedbackSidebarVisible)
+        XCTAssertFalse(session.showsFieldsSidebar)
+        let draft = try XCTUnwrap(file.draft)
+        XCTAssertEqual(draft.targets.first?.selection?.quote, quote)
+        file.draftText = "Review this passage."
+
+        session.feedbackSidebarVisible = false
+        session.activeFile = session.files[1]
+        XCTAssertNil(session.activeFile?.draft)
+        session.activeFile = file
+        XCTAssertFalse(session.feedbackSidebarVisible)
+        XCTAssertEqual(file.draft?.id, draft.id)
+        XCTAssertEqual(file.draft?.targets, draft.targets)
+        XCTAssertEqual(file.draftText, "Review this passage.")
+
+        file.startComment([CanvasTarget(id: first.sections[1].id, selection: nil)])
+        XCTAssertTrue(session.feedbackSidebarVisible)
+        XCTAssertEqual(file.draft?.targets, draft.targets)
+        XCTAssertEqual(file.draftText, "Review this passage.")
     }
 
     func testDocumentCanvasTemplateInjectsWidthModeAndBridge() throws {

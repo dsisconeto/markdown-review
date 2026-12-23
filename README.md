@@ -26,7 +26,9 @@ Use **Comentário geral da revisão** para enviar uma observação sobre o conju
 
 Durante uma revisão, abra **Editar → Buscar…** (⌘F) ou clique na lupa. Use **Neste arquivo** para buscar no documento visível ou **Todos** para incluir os arquivos e as referências carregados. Avance com ⌘G, volte com ⇧⌘G e feche com Esc no campo de busca.
 
-Para ler tabelas largas, imagens ou diagramas em documentos Markdown, use **Largura total** no cabeçalho para ampliar o conteúdo até os limites do painel central e **Largura de leitura** para voltar à coluna centralizada. A escolha vale para os documentos Markdown da janela atual. Para examinar uma imagem ou um diagrama renderizado com mais detalhes, clique em **Expandir**. Use **−**, **+** e **Ajustar** para controlar a ampliação; **Fechar** retorna à leitura.
+O Markdown abre ocupando a largura disponível. Use **Largura de leitura** no cabeçalho para centralizar o conteúdo e **Largura total** para voltar a ocupar o painel central. A escolha vale para os documentos Markdown da janela atual. Os botões no cabeçalho mostram ou ocultam cada barra lateral. Arraste o divisor ao lado do documento para ajustar a largura da barra. Ao reabri-la, a janela recupera a largura escolhida quando há espaço.
+
+Para examinar uma imagem ou um diagrama renderizado com mais detalhes, clique em **Expandir**. Use **−**, **+** e **Ajustar** para controlar a ampliação; **Fechar** retorna à leitura.
 
 ## Ler arquivos e cursos no Mac
 
@@ -34,7 +36,7 @@ Use **Abrir pasta ou arquivo…** no início ou **Arquivo → Abrir…** (⌘O) 
 
 No Finder, clique em um arquivo `.md`, `.markdown` ou `.mdown` com o botão direito e use **Abrir com → Markdown Review**. Para tornar o app padrão daquela extensão, selecione o arquivo, pressione ⌘I, escolha **Markdown Review** em **Abrir com** e clique em **Alterar Tudo…**. Repita para as outras extensões que quiser alterar.
 
-O botão **Comentários** abre o painel das suas anotações. Selecione texto e use **Comentar seleção**, ou use o **+** ao lado de um bloco. O primeiro salvamento cria `.markdown-review.json` na raiz autorizada. Na edição da loja, abra a pasta para autorizar o acesso a referências e salvar as anotações. Ao abrir um arquivo individual pelo Finder, a autorização vale para o próprio arquivo. Reabra a mesma raiz para voltar às anotações do curso. Se compartilhar ou versionar a pasta, esse JSON pode expor as anotações. Os arquivos originais ficam intactos, e as sessões de revisão manual ou pelo agente guardam seus comentários separadamente.
+O documento ocupa a largura disponível, com navegação aberta quando há arquivos ou sumário. O botão **Comentários** abre o painel das suas anotações. Use os botões do cabeçalho para fechar e reabrir as barras laterais e arraste os divisores para ajustar a largura. Selecione texto e use **Comentar seleção**, ou use o **+** ao lado de um bloco. O primeiro salvamento cria `.markdown-review.json` na raiz autorizada. Na edição da loja, abra a pasta para autorizar o acesso a referências e salvar as anotações. Ao abrir um arquivo individual pelo Finder, a autorização vale para o próprio arquivo. Reabra a mesma raiz para voltar às anotações do curso. Se compartilhar ou versionar a pasta, esse JSON pode expor as anotações. Os arquivos originais ficam intactos, e as sessões de revisão manual ou pelo agente guardam seus comentários separadamente.
 
 ## Revisar Pull Requests do GitHub
 

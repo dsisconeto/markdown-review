@@ -15,10 +15,12 @@ enum ReviewHeaderLayout {
     static func showsWidthButtonTitle(
         headerWidth: CGFloat,
         hasLiveControls: Bool,
-        hasReviewActions: Bool
+        hasReviewActions: Bool,
+        sidebarControlCount: Int
     ) -> Bool {
         guard headerWidth > 0 else { return true }
         let minimumWidth: CGFloat = (hasReviewActions ? 720 : 500) + (hasLiveControls ? 110 : 0)
+            + CGFloat(sidebarControlCount) * 46
         return headerWidth >= minimumWidth
     }
 }
@@ -28,15 +30,22 @@ struct ReviewView: View {
     let open: () -> Void
     let finish: () -> Void
     let submit: (ReviewInteraction.Action) -> Void
-    @State private var showFields = true
+    @State private var navigationVisible = true
     @State private var instructionsHeight: CGFloat = 18
     @State private var headerWidth: CGFloat = 0
 
     var body: some View {
         let file = session.activeFile
+        let showsNavigationToggle = file.map(hasNavigation) ?? false
+        let showsFeedbackToggle = file.map(hasFeedback) ?? false
         return VStack(spacing: 0) {
             HStack(spacing: 11) {
                 AppMark(size: 34)
+                if showsNavigationToggle {
+                    sidebarButton(.navigation, title: "navegação", visible: navigationVisible) {
+                        navigationVisible.toggle()
+                    }
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Markdown Review")
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -72,7 +81,8 @@ struct ReviewView: View {
                     let showsWidthTitle = ReviewHeaderLayout.showsWidthButtonTitle(
                         headerWidth: headerWidth,
                         hasLiveControls: session.liveDirectory != nil,
-                        hasReviewActions: session.interaction == nil
+                        hasReviewActions: session.interaction == nil,
+                        sidebarControlCount: (showsNavigationToggle ? 1 : 0) + (showsFeedbackToggle ? 1 : 0)
                     )
                     Button(action: session.toggleMarkdownWidth) {
                         if showsWidthTitle {
@@ -86,6 +96,11 @@ struct ReviewView: View {
                     .buttonStyle(ReviewButtonStyle())
                     .accessibilityLabel(session.markdownWidth.nextActionTitle)
                     .help(session.markdownWidth.nextActionTitle)
+                }
+                if showsFeedbackToggle, let file {
+                    sidebarButton(.feedback, title: feedbackTitle(file), visible: session.feedbackSidebarVisible) {
+                        session.feedbackSidebarVisible.toggle()
+                    }
                 }
                 if session.interaction == nil {
                     Button("Abrir…", systemImage: "folder", action: open)
@@ -209,9 +224,18 @@ struct ReviewView: View {
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
-        .onChange(of: file?.draft != nil) { _, editing in
-            if editing { showFields = false }
+    }
+
+    private func sidebarButton(_ side: DocumentSidebar, title: String, visible: Bool, action: @escaping () -> Void) -> some View {
+        let label = (visible ? "Ocultar " : "Mostrar ") + title
+        return Button(action: action) {
+            Image(systemName: side.symbol)
+                .foregroundStyle(visible ? accent : ink)
         }
+        .buttonStyle(ReviewButtonStyle())
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("\(side.rawValue)-sidebar-toggle")
+        .help(label)
     }
 
     private var searchBar: some View {
@@ -276,25 +300,24 @@ struct ReviewView: View {
 
     private func documentLayout(file: ReviewFile) -> some View {
         let revision = file.documentRevision
-        return HStack(spacing: 0) {
-            if !session.tree.isEmpty || !file.document.sections.isEmpty {
-                VStack(spacing: 0) {
-                    if !session.tree.isEmpty {
-                        FileSidebar(session: session)
-                            .frame(maxHeight: file.document.sections.isEmpty ? .infinity : 174)
-                    }
-                    if !file.document.sections.isEmpty {
-                        if !session.tree.isEmpty {
-                            Rectangle().fill(line).frame(height: 1)
-                        }
-                        SectionSidebar(file: file).id(file.id)
-                    }
+        return DocumentSidebarLayout(
+            showsNavigation: navigationVisible && hasNavigation(file),
+            showsFeedback: session.feedbackSidebarVisible && hasFeedback(file),
+            panelColor: sidebar
+        ) {
+            VStack(spacing: 0) {
+                if !session.tree.isEmpty {
+                    FileSidebar(session: session)
+                        .frame(maxHeight: file.document.sections.isEmpty ? .infinity : 174)
                 }
-                .frame(width: 220)
-                .frame(maxHeight: .infinity)
-                .background(sidebar)
-                Rectangle().fill(line).frame(width: 1)
+                if !file.document.sections.isEmpty {
+                    if !session.tree.isEmpty {
+                        Rectangle().fill(line).frame(height: 1)
+                    }
+                    SectionSidebar(file: file).id(file.id)
+                }
             }
+        } document: {
             DocumentCanvas(
                 file: file, commentsEnabled: session.allowsInlineComments(file), saved: file.allAnchors,
                 active: file.activeAnchors, jumpRequest: file.jumpRequest, location: file.sourceLocation,
@@ -305,49 +328,64 @@ struct ReviewView: View {
                 }, openReference: session.open
             )
             .id("\(file.id):\(file.documentRevision)")
-            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-            let fields = session.interaction?.fields ?? []
-            let documentControls = !file.findings.isEmpty || session.allowsInlineComments(file)
-            if !fields.isEmpty || documentControls || session.showsGeneralComment || file.isReadOnly {
-                Rectangle().fill(line).frame(width: 1)
-                VStack(spacing: 0) {
-                    if !fields.isEmpty && documentControls {
-                        Picker("Painel", selection: $showFields) {
-                            Text("Campos").tag(true)
-                            Text(file.findings.isEmpty ? "Comentários" : "Itens").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .padding(12)
-                    }
-                    if !fields.isEmpty && (showFields || !documentControls) {
-                        InteractionFields(fields: fields, values: $session.values)
-                    } else if !file.findings.isEmpty {
-                        FindingsSidebar(file: file, interaction: session.interaction).id(file.id)
-                    } else if session.allowsInlineComments(file) {
-                        CommentSidebar(file: file, live: session.liveDirectory != nil && !session.liveFrozen,
-                                       searchOpen: session.search.isOpen).id(file.id)
-                    } else if file.isReadOnly {
-                        VStack(alignment: .leading) {
-                            Text(file.role == .reading ? "Conteúdo informativo" : "Arquivo de referência")
-                                .font(.system(size: 17, weight: .semibold))
-                                .accessibilityAddTraits(.isHeader)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 19)
-                        .padding(.top, 17)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Spacer()
-                    }
-                    if session.showsGeneralComment {
-                        Rectangle().fill(line).frame(height: 1)
-                        generalCommentField
-                    }
+        } feedback: {
+            feedbackSidebar(file)
+        }
+    }
+
+    private var fields: [ReviewInteraction.Field] { session.interaction?.fields ?? [] }
+
+    private func hasNavigation(_ file: ReviewFile) -> Bool {
+        !session.tree.isEmpty || !file.document.sections.isEmpty
+    }
+
+    private func hasFeedback(_ file: ReviewFile) -> Bool {
+        !fields.isEmpty || !file.findings.isEmpty || session.allowsInlineComments(file)
+            || session.showsGeneralComment || file.isReadOnly
+    }
+
+    private func feedbackTitle(_ file: ReviewFile) -> String {
+        if !fields.isEmpty { return "campos da revisão" }
+        if !file.findings.isEmpty { return "itens da revisão" }
+        if session.allowsInlineComments(file) || session.showsGeneralComment { return "comentários" }
+        return "painel de revisão"
+    }
+
+    private func feedbackSidebar(_ file: ReviewFile) -> some View {
+        let documentControls = !file.findings.isEmpty || session.allowsInlineComments(file)
+        return VStack(spacing: 0) {
+            if !fields.isEmpty && documentControls {
+                Picker("Painel", selection: $session.showsFieldsSidebar) {
+                    Text("Campos").tag(true)
+                    Text(file.findings.isEmpty ? "Comentários" : "Itens").tag(false)
                 }
-                .frame(width: 322)
-                .frame(maxHeight: .infinity)
-                .background(sidebar)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(12)
+            }
+            if !fields.isEmpty && (session.showsFieldsSidebar || !documentControls) {
+                InteractionFields(fields: fields, values: $session.values)
+            } else if !file.findings.isEmpty {
+                FindingsSidebar(file: file, interaction: session.interaction).id(file.id)
+            } else if session.allowsInlineComments(file) {
+                CommentSidebar(file: file, live: session.liveDirectory != nil && !session.liveFrozen,
+                               searchOpen: session.search.isOpen).id(file.id)
+            } else if file.isReadOnly {
+                VStack(alignment: .leading) {
+                    Text(file.role == .reading ? "Conteúdo informativo" : "Arquivo de referência")
+                        .font(.system(size: 17, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                }
+                .padding(.horizontal, 19)
+                .padding(.top, 17)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Spacer()
+            }
+            if session.showsGeneralComment {
+                Rectangle().fill(line).frame(height: 1)
+                generalCommentField
             }
         }
     }
