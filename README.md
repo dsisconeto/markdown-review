@@ -26,7 +26,7 @@ Use **Comentário geral da revisão** para enviar uma observação sobre o conju
 
 Durante uma revisão, abra **Editar → Buscar…** (⌘F) ou clique na lupa. Use **Neste arquivo** para buscar no documento visível ou **Todos** para incluir os arquivos e as referências carregados. Avance com ⌘G, volte com ⇧⌘G e feche com Esc no campo de busca.
 
-Para ler tabelas largas, imagens ou diagramas em documentos Markdown, use **Largura total** no cabeçalho para ampliar o conteúdo até os limites do painel central e **Largura de leitura** para voltar à coluna centralizada. A escolha vale para os documentos Markdown da janela atual.
+Para ler tabelas largas, imagens ou diagramas em documentos Markdown, use **Largura total** no cabeçalho para ampliar o conteúdo até os limites do painel central e **Largura de leitura** para voltar à coluna centralizada. A escolha vale para os documentos Markdown da janela atual. Para examinar uma imagem ou um diagrama renderizado com mais detalhes, clique em **Expandir**. Use **−**, **+** e **Ajustar** para controlar a ampliação; **Fechar** retorna à leitura.
 
 ## Ler arquivos e cursos no Mac
 

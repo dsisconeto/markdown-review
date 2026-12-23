@@ -98,6 +98,8 @@ struct DocumentCanvas: NSViewRepresentable {
         ))
         configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "documentReady")
         configuration.userContentController.add(context.coordinator, name: "fileReferences")
+        configuration.userContentController.add(context.coordinator, name: "expandMedia")
+        configuration.userContentController.add(context.coordinator, name: "closeMedia")
         if reader != nil {
             configuration.userContentController.add(context.coordinator, name: "readerLinks")
             configuration.userContentController.add(context.coordinator, name: "readerScroll")
@@ -161,7 +163,10 @@ struct DocumentCanvas: NSViewRepresentable {
         coordinator.stopSearch()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "anchors")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "documentReady", contentWorld: .defaultClient)
+        coordinator.closeMedia()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "fileReferences")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "expandMedia")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "closeMedia")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerLinks")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "readerScroll")
     }
@@ -170,6 +175,9 @@ struct DocumentCanvas: NSViewRepresentable {
         weak var canvas: ReviewWebCanvas?
         weak var file: ReviewFile?
         private let openReference: (SourceReference) -> Void
+        private var mediaWindow: MediaOverlayWindow?
+        private var mediaObservers: [NSObjectProtocol] = []
+        private weak var mediaParent: NSWindow?
         private var saved: [CanvasTarget] = []
         private var active: [CanvasTarget] = []
         private var jumpRequest = 0
@@ -195,6 +203,14 @@ struct DocumentCanvas: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame else { return }
+            if message.name == "closeMedia" {
+                closeMedia()
+                return
+            }
+            if message.name == "expandMedia" {
+                showMedia()
+                return
+            }
             if message.name == "documentReady" {
                 canvas?.revealAfterPaint()
                 return
@@ -216,6 +232,53 @@ struct DocumentCanvas: NSViewRepresentable {
             }
             guard let anchors = try? JSONDecoder().decode([CanvasTarget].self, from: Data(json.utf8)) else { return }
             file?.startComment(anchors)
+        }
+
+        func showMedia() {
+            guard mediaWindow == nil, let canvas, let parent = canvas.window,
+                  let container = parent.contentView else { return }
+            let frame = parent.convertToScreen(container.convert(container.bounds, to: nil))
+            let overlay = MediaOverlayWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            overlay.isReleasedWhenClosed = false
+            overlay.hasShadow = false
+            overlay.backgroundColor = .windowBackgroundColor
+            overlay.collectionBehavior = [.transient, .ignoresCycle]
+            let webView = canvas.webView
+            webView.removeFromSuperview()
+            webView.frame = overlay.contentView?.bounds ?? .zero
+            webView.autoresizingMask = [.width, .height]
+            overlay.contentView?.addSubview(webView)
+            mediaWindow = overlay
+            mediaParent = parent
+            for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
+                mediaObservers.append(NotificationCenter.default.addObserver(forName: name, object: parent, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.resizeMedia() }
+                })
+            }
+            parent.addChildWindow(overlay, ordered: .above)
+            overlay.makeKeyAndOrderFront(nil)
+        }
+
+        private func resizeMedia() {
+            guard let parent = mediaParent, let container = parent.contentView, let overlay = mediaWindow else { return }
+            overlay.setFrame(parent.convertToScreen(container.convert(container.bounds, to: nil)), display: true)
+        }
+
+        func closeMedia() {
+            guard let overlay = mediaWindow else { return }
+            mediaWindow = nil
+            for observer in mediaObservers { NotificationCenter.default.removeObserver(observer) }
+            mediaObservers.removeAll()
+            mediaParent?.removeChildWindow(overlay)
+            overlay.orderOut(nil)
+            mediaParent = nil
+            guard let canvas else { return }
+            let webView = canvas.webView
+            webView.removeFromSuperview()
+            webView.frame = canvas.bounds
+            webView.autoresizingMask = [.width, .height]
+            canvas.addSubview(webView, positioned: .below, relativeTo: nil)
+            webView.evaluateJavaScript("window.finishClosingMedia?.()")
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -394,4 +457,10 @@ func packageResourceURL(_ name: String, _ ext: String) -> URL? {
     #else
     nil
     #endif
+}
+
+// A child window composites above SwiftUI's hosted layers while remaining tied to
+// the review window. The original WebKit view is reused to keep loaded media.
+private final class MediaOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
 }

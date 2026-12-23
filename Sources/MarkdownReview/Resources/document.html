@@ -145,7 +145,7 @@
   [data-align="center"] { text-align: center; }
   [data-align="right"] { text-align: right; }
   figure[data-kind="mermaid"] { margin: 1.25em 0; }
-  [data-diagram] { max-width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--diagram); cursor: pointer; }
+  [data-diagram] { position: relative; max-width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--diagram); cursor: pointer; }
   [data-diagram] img { display: block; max-width: 100%; height: auto; margin: auto; }
   [data-kind="mermaid"] figcaption { color: var(--muted); font-size: 13px; }
   [data-kind="mermaid"] pre { margin: .3em 0 0; }
@@ -158,6 +158,9 @@
   :is(td, th, [data-kind="image"]) > .anchor-button { right: 4px; top: 4px; }
   [data-kind="image"] { display: inline-block; vertical-align: middle; max-width: 100%; cursor: pointer; }
   [data-kind="image"] img { display: block; max-width: 100%; width: auto; height: auto; max-height: 540px; border: 1px solid var(--line); border-radius: 8px; object-fit: contain; }
+  .expand-button { position: absolute; z-index: 2; top: 4px; right: 32px; padding: 3px 8px; border: 1px solid var(--anchor-border); border-radius: 5px; background: var(--paper); color: var(--ink); font: 12px/1.4 -apple-system, sans-serif; cursor: pointer; }
+  [data-diagram] > .expand-button { top: 6px; right: 6px; }
+  main[data-review-mode="read-only"] [data-kind="image"] > .expand-button { right: 4px; }
   .image-placeholder { display: block; border: 1px dashed var(--line); border-radius: 7px; color: var(--muted); padding: 10px 35px 10px 12px; font-size: 13px; }
   .anchor[data-active-block] { outline: 2px solid var(--active-outline); outline-offset: 4px; border-radius: 3px; }
   .anchor[data-block-mark]:not([data-active-block]) { outline: 1px solid var(--saved-outline); outline-offset: 3px; border-radius: 3px; }
@@ -175,11 +178,30 @@
   #selection-action:hover { background: var(--action-hover); }
   #selection-action[hidden] { display: none; }
   .empty-doc { color: var(--muted); }
+  #media-viewer[hidden] { display: none; }
+  #media-viewer { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 13px -apple-system, sans-serif; }
+  #media-viewer header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--paper); border-bottom: 1px solid var(--line); }
+  #media-viewer h1 { flex: 1; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px -apple-system, sans-serif; letter-spacing: normal; }
+  #media-viewer button, #media-viewer output { flex: none; height: 30px; padding: 0 10px; border: 1px solid var(--anchor-border); border-radius: 6px; color: var(--ink); background: var(--paper); font: inherit; }
+  #media-viewer button { cursor: pointer; }
+  #media-viewer button:hover { background: var(--accent-wash); }
+  #media-viewer output { min-width: 55px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
+  #media-viewport { flex: 1; min-height: 0; overflow: auto; }
+  #media-stage { min-width: 100%; min-height: 100%; }
+  #media-viewport::-webkit-scrollbar { width: 14px; height: 14px; }
+  #media-viewport::-webkit-scrollbar-track { background: var(--paper); }
+  #media-viewport::-webkit-scrollbar-thumb { background: var(--anchor-border); border: 3px solid var(--paper); border-radius: 7px; }
+  #media-viewport::-webkit-scrollbar-corner { background: var(--paper); }
+
 </style>
 </head>
 <body>
 <main id="document" data-review-mode="__REVIEW_MODE__" data-width="__WIDTH_MODE__"><!--DOCUMENT--></main>
 <button type="button" id="selection-action" hidden>Comentar seleção</button>
+<div id="media-viewer" hidden>
+  <header><h1 id="media-title"></h1><button id="media-minus" type="button" aria-label="Diminuir zoom">−</button><output id="media-zoom"></output><button id="media-plus" type="button" aria-label="Aumentar zoom">+</button><button id="media-fit" type="button">Ajustar</button><button id="media-close" type="button">Fechar</button></header>
+  <div id="media-viewport"><div id="media-stage"></div></div>
+</div>
 <script nonce="__REVIEW_NONCE__">
   const documentBody = document.querySelector('#document');
   const selectionAction = document.querySelector('#selection-action');
@@ -219,12 +241,18 @@
     if (jump) start.scrollIntoView({ block: 'center' });
   };
 
+  function sourceText(node) {
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('.expand-button').forEach(button => button.remove());
+    return copy.textContent;
+  }
+
   function textOffset(text, container, offset, fallback) {
     if (!text.contains(container)) return fallback;
     const before = document.createRange();
     before.selectNodeContents(text);
     before.setEnd(container, offset);
-    return before.toString().length;
+    return sourceText(before.cloneContents()).length;
   }
 
   function currentTargets() {
@@ -233,7 +261,7 @@
     const range = selection.getRangeAt(0);
     return textBlocks.flatMap(text => {
       if (text.hidden || !range.intersectsNode(text)) return [];
-      const rendered = text.textContent;
+      const rendered = sourceText(text);
       const startUTF16 = textOffset(text, range.startContainer, range.startOffset, 0);
       const endUTF16 = textOffset(text, range.endContainer, range.endOffset, rendered.length);
       const quote = rendered.slice(startUTF16, endUTF16);
@@ -278,6 +306,108 @@
       if (visual && getSelection().isCollapsed) openComment([{ id: visual.closest('.anchor').id }]);
     });
   }
+  // Keep the original IMG in its document and present it above the viewport.
+  // Reusing the element avoids re-fetching one-use, changed, or offline URLs.
+  const mediaViewer = document.querySelector('#media-viewer');
+  const mediaViewport = document.querySelector('#media-viewport');
+  const mediaStage = document.querySelector('#media-stage');
+  const mediaZoom = document.querySelector('#media-zoom');
+  let media;
+  function layoutMedia() {
+    if (!media) return;
+    const width = media.width * media.scale, height = media.height * media.scale;
+    const stageWidth = Math.max(mediaViewport.clientWidth, width + 32);
+    const stageHeight = Math.max(mediaViewport.clientHeight, height + 32);
+    mediaStage.style.width = stageWidth + 'px';
+    mediaStage.style.height = stageHeight + 'px';
+    const bounds = mediaViewport.getBoundingClientRect();
+    const left = bounds.left + (stageWidth - width) / 2 - mediaViewport.scrollLeft;
+    const top = bounds.top + (stageHeight - height) / 2 - mediaViewport.scrollTop;
+    const clippedLeft = Math.max(0, bounds.left - left);
+    const clippedTop = Math.max(0, bounds.top - top);
+    const clippedRight = Math.max(0, left + width - (bounds.left + mediaViewport.clientWidth));
+    const clippedBottom = Math.max(0, top + height - (bounds.top + mediaViewport.clientHeight));
+    const style = media.image.style;
+    for (const [key, value] of Object.entries({
+      position: 'fixed', left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px',
+      'max-width': 'none', 'max-height': 'none', margin: '0', border: '0', 'z-index': '10001', 'pointer-events': 'none',
+      'clip-path': `inset(${clippedTop}px ${clippedRight}px ${clippedBottom}px ${clippedLeft}px)`,
+      visibility: clippedLeft + clippedRight >= width || clippedTop + clippedBottom >= height ? 'hidden' : 'visible'
+    })) style.setProperty(key, value, 'important');
+    mediaZoom.textContent = Math.round(media.scale * 100) + '%';
+  }
+  function fitMedia() {
+    if (!media) return;
+    media.fitted = true;
+    media.scale = Math.min(1, Math.max(1, mediaViewport.clientWidth - 32) / media.width,
+      Math.max(1, mediaViewport.clientHeight - 32) / media.height);
+    mediaViewport.scrollTo(0, 0);
+    layoutMedia();
+  }
+  function openMedia(image, diagram) {
+    if (media) return;
+    media = { image, width: Number(image.getAttribute('width')) || image.naturalWidth,
+      height: Number(image.getAttribute('height')) || image.naturalHeight,
+      style: image.getAttribute('style'), scrollX, scrollY, scale: 1, fitted: true };
+    document.querySelector('#media-title').textContent = diagram ? 'Diagrama Mermaid' : (image.dataset.viewerTitle?.trim() || 'Imagem');
+    selectionAction.hidden = true;
+    mediaViewer.hidden = false;
+    fitMedia();
+    window.webkit.messageHandlers.expandMedia.postMessage(null);
+  }
+  window.finishClosingMedia = () => {
+    if (!media) return;
+    const previous = media;
+    media = null;
+    if (previous.style === null) previous.image.removeAttribute('style');
+    else previous.image.setAttribute('style', previous.style);
+    mediaViewer.hidden = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo(previous.scrollX, previous.scrollY)));
+  };
+  document.querySelector('#media-close').addEventListener('click', () => window.webkit.messageHandlers.closeMedia.postMessage(null));
+  document.querySelector('#media-fit').addEventListener('click', fitMedia);
+  for (const [id, factor] of [['#media-minus', 1 / 1.25], ['#media-plus', 1.25]]) {
+    document.querySelector(id).addEventListener('click', () => {
+      if (!media) return;
+      media.fitted = false;
+      media.scale = Math.max(0.01, Math.min(16, media.scale * factor));
+      layoutMedia();
+    });
+  }
+  mediaViewport.addEventListener('scroll', layoutMedia, { passive: true });
+  new ResizeObserver(() => { if (media?.fitted) fitMedia(); else layoutMedia(); }).observe(mediaViewport);
+
+  // Controls are installed only after an image has loaded. Mermaid previews are
+  // added asynchronously in an isolated content world, so observe DOM changes.
+  function addExpandControl(image) {
+    if (!image.complete || !image.naturalWidth || !image.naturalHeight) return;
+    const diagram = image.closest('[data-diagram]');
+    const host = diagram || image.closest('[data-kind="image"]');
+    if (!host || host.querySelector(':scope > .expand-button')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'expand-button';
+    button.textContent = 'Expandir';
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      openMedia(image, Boolean(diagram));
+    });
+    host.append(button);
+  }
+  function prepareImages(root) {
+    if (root.nodeType !== Node.ELEMENT_NODE) return;
+    const images = root.matches('img') ? [root] : root.querySelectorAll('img');
+    for (const image of images) {
+      if (image.complete) addExpandControl(image);
+      else image.addEventListener('load', () => addExpandControl(image), { once: true });
+    }
+  }
+  prepareImages(documentBody);
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) prepareImages(node);
+  }).observe(documentBody, { childList: true, subtree: true });
+
   documentBody.addEventListener('error', event => {
     if (event.target.tagName !== 'IMG') return;
     const placeholder = document.createElement('span');
@@ -292,8 +422,9 @@
     let offset = 0;
     let hasStart = false;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest('.expand-button')) continue;
       const end = offset + node.length;
-      if (!hasStart && selection.startUTF16 <= end) {
+      if (!hasStart && selection.startUTF16 < end) {
         range.setStart(node, selection.startUTF16 - offset);
         hasStart = true;
       }

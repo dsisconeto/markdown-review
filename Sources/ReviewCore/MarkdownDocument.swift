@@ -350,7 +350,7 @@ private final class DocumentRenderer {
             let label = alt.isEmpty ? (image.source ?? "Imagem") : alt
             let markup: String
             if let source = image.source.flatMap(imageURL) {
-                markup = "<img src=\"\(escape(source))\" alt=\"\(escape(label))\" referrerpolicy=\"no-referrer\">"
+                markup = "<img src=\"\(escape(source))\" alt=\"\(escape(label))\" data-viewer-title=\"\(escape(alt))\" referrerpolicy=\"no-referrer\">"
             } else {
                 markup = "<span class=\"image-placeholder\">\(escape(label))</span>"
             }
