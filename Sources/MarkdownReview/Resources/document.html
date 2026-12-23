@@ -188,6 +188,10 @@
   #media-viewer output { min-width: 55px; display: grid; place-items: center; font-variant-numeric: tabular-nums; }
   #media-viewport { flex: 1; min-height: 0; overflow: auto; }
   #media-stage { min-width: 100%; min-height: 100%; }
+  #media-viewport::-webkit-scrollbar { width: 14px; height: 14px; }
+  #media-viewport::-webkit-scrollbar-track { background: var(--paper); }
+  #media-viewport::-webkit-scrollbar-thumb { background: var(--anchor-border); border: 3px solid var(--paper); border-radius: 7px; }
+  #media-viewport::-webkit-scrollbar-corner { background: var(--paper); }
 
 </style>
 </head>
