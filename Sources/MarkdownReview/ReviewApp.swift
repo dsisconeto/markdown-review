@@ -515,7 +515,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 }
 
 @MainActor
-private final class ReviewWindow: NSWindowController, NSWindowDelegate {
+final class ReviewWindow: NSWindowController, NSWindowDelegate {
     let session: ReviewSession
     var didClose: (() -> Void)?
 
@@ -533,11 +533,17 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.minSize = formOnly ? NSSize(width: 480, height: 360)
             : NSSize(width: 795, height: 490)
-        window.contentView = NSHostingView(rootView: ReviewView(
+        let content = NSHostingView(rootView: ReviewView(
             session: session, open: open,
             finish: { [weak session, weak window] in session?.finish(in: window) },
             submit: { [weak session, weak window] action in session?.submit(action, in: window) }
         ))
+        if !formOnly {
+            // The document layout needs the window's minimum even when SwiftUI
+            // measures the flexible canvas and sidebars at zero height.
+            content.sizingOptions.remove(.minSize)
+        }
+        window.contentView = content
         window.delegate = self
         window.center()
         session.closeWindow = { [weak window] in window?.performClose(nil) }

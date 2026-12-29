@@ -4,6 +4,24 @@ import XCTest
 @testable import ReviewCore
 
 final class MarkdownWidthTests: XCTestCase {
+    @MainActor
+    func testDocumentReviewKeepsWindowMinimumAfterLayout() throws {
+        _ = NSApplication.shared
+        let file = try makeDocument("/fixtures/plan.md", format: .markdown, contents: "# Plano\n\nTexto.")
+        let session = ReviewSession(
+            documents: [file], reading: [], references: [],
+            responseURL: nil, codeReview: false, interaction: nil
+        )
+        let controller = ReviewWindow(session: session, open: {})
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.minSize, NSSize(width: 795, height: 490))
+        session.feedbackSidebarVisible.toggle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(window.minSize, NSSize(width: 795, height: 490))
+    }
+
     func testWidthModeLabelsAndSymbols() {
         var mode: MarkdownWidthMode = .reading
         XCTAssertEqual(mode.nextActionTitle, "Largura total")
