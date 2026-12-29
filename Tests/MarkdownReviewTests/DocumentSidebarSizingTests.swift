@@ -2,6 +2,19 @@ import XCTest
 @testable import MarkdownReview
 
 final class DocumentSidebarSizingTests: XCTestCase {
+    func testNavigationRestoresPreferredListAfterSingleListFallback() {
+        let files = ReviewNavigationList.files
+        XCTAssertEqual(files.displayed(hasFiles: true, hasSections: true), .files)
+        XCTAssertEqual(files.displayed(hasFiles: false, hasSections: true), .sections)
+        XCTAssertNil(files.displayed(hasFiles: false, hasSections: false))
+
+        let sections = files.other
+        XCTAssertEqual(sections.displayed(hasFiles: true, hasSections: true), .sections)
+        XCTAssertEqual(sections.displayed(hasFiles: true, hasSections: false), .files)
+        XCTAssertEqual(sections.displayed(hasFiles: true, hasSections: true), .sections)
+        XCTAssertEqual(sections.other, .files)
+    }
+
     func testDefaultWidthsShrinkAtWindowMinimumAndRestoreAtOriginalSize() {
         let sizing = DocumentSidebarSizing()
         let roomy = DocumentSidebarSizing.Space(windowWidth: 1280)
