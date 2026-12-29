@@ -516,6 +516,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
 @MainActor
 final class ReviewWindow: NSWindowController, NSWindowDelegate {
+    private static let documentMinimum = NSSize(width: 795, height: 490)
     let session: ReviewSession
     var didClose: (() -> Void)?
 
@@ -531,25 +532,28 @@ final class ReviewWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = session.title
         window.titleVisibility = .hidden
-        if formOnly { window.minSize = NSSize(width: 480, height: 360) }
-        let content = NSHostingView(rootView: ReviewView(
+        window.minSize = formOnly ? NSSize(width: 480, height: 360) : Self.documentMinimum
+        window.contentView = NSHostingView(rootView: ReviewView(
             session: session, open: open,
             finish: { [weak session, weak window] in session?.finish(in: window) },
             submit: { [weak session, weak window] action in session?.submit(action, in: window) }
         ))
-        if !formOnly {
-            // The document layout needs the window's minimum even when SwiftUI
-            // measures the flexible canvas and sidebars at zero height.
-            content.sizingOptions.remove(.minSize)
-        }
-        window.contentView = content
-        if !formOnly { window.minSize = NSSize(width: 795, height: 490) }
         window.delegate = self
         window.center()
         session.closeWindow = { [weak window] in window?.performClose(nil) }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard session.activeFile != nil else { return frameSize }
+        // SwiftUI can report a smaller minimum for the flexible document canvas.
+        // Enforce the review layout's bounds on each interactive resize.
+        return NSSize(
+            width: max(frameSize.width, Self.documentMinimum.width),
+            height: max(frameSize.height, Self.documentMinimum.height)
+        )
+    }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { session.approveClosing() }
 
