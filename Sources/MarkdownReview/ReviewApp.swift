@@ -515,7 +515,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 }
 
 @MainActor
-private final class ReviewWindow: NSWindowController, NSWindowDelegate {
+final class ReviewWindow: NSWindowController, NSWindowDelegate {
+    private static let documentMinimum = NSSize(width: 795, height: 490)
     let session: ReviewSession
     var didClose: (() -> Void)?
 
@@ -531,8 +532,7 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = session.title
         window.titleVisibility = .hidden
-        window.minSize = formOnly ? NSSize(width: 480, height: 360)
-            : NSSize(width: 795, height: 490)
+        window.minSize = formOnly ? NSSize(width: 480, height: 360) : Self.documentMinimum
         window.contentView = NSHostingView(rootView: ReviewView(
             session: session, open: open,
             finish: { [weak session, weak window] in session?.finish(in: window) },
@@ -544,6 +544,16 @@ private final class ReviewWindow: NSWindowController, NSWindowDelegate {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard session.activeFile != nil else { return frameSize }
+        // SwiftUI can report a smaller minimum for the flexible document canvas.
+        // Enforce the review layout's bounds on each interactive resize.
+        return NSSize(
+            width: max(frameSize.width, Self.documentMinimum.width),
+            height: max(frameSize.height, Self.documentMinimum.height)
+        )
+    }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { session.approveClosing() }
 

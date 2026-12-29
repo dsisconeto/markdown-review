@@ -4,6 +4,30 @@ import XCTest
 @testable import ReviewCore
 
 final class MarkdownWidthTests: XCTestCase {
+    @MainActor
+    func testDocumentReviewClampsInteractiveResizeAfterLayout() throws {
+        _ = NSApplication.shared
+        let file = try makeDocument("/fixtures/plan.md", format: .markdown, contents: "# Plano\n\nTexto.")
+        let session = ReviewSession(
+            documents: [file], reading: [], references: [],
+            responseURL: nil, codeReview: false, interaction: nil
+        )
+        let controller = ReviewWindow(session: session, open: {})
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let delegate = try XCTUnwrap(window.delegate)
+        XCTAssertTrue(delegate === controller)
+        XCTAssertEqual(delegate.windowWillResize?(window, to: NSSize(width: 646, height: 304)),
+                       NSSize(width: 795, height: 490))
+        session.feedbackSidebarVisible.toggle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(delegate.windowWillResize?(window, to: NSSize(width: 1280, height: 33)),
+                       NSSize(width: 1280, height: 490))
+        XCTAssertEqual(delegate.windowWillResize?(window, to: NSSize(width: 900, height: 600)),
+                       NSSize(width: 900, height: 600))
+    }
+
     func testWidthModeLabelsAndSymbols() {
         var mode: MarkdownWidthMode = .reading
         XCTAssertEqual(mode.nextActionTitle, "Largura total")

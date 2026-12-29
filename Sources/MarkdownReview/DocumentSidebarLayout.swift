@@ -82,6 +82,7 @@ struct DocumentSidebarSizing {
 
 struct DocumentSidebarLayout<Navigation: View, Document: View, Feedback: View>: View {
     let showsNavigation: Bool
+    private let keepsNavigationMounted: Bool
     let showsFeedback: Bool
     let panelColor: Color
     @State private var sizing: DocumentSidebarSizing
@@ -91,6 +92,7 @@ struct DocumentSidebarLayout<Navigation: View, Document: View, Feedback: View>: 
 
     init(
         showsNavigation: Bool,
+        keepsNavigationMounted: Bool = false,
         showsFeedback: Bool,
         panelColor: Color,
         initialFeedbackWidth: CGFloat = 322,
@@ -99,6 +101,7 @@ struct DocumentSidebarLayout<Navigation: View, Document: View, Feedback: View>: 
         @ViewBuilder feedback: () -> Feedback
     ) {
         self.showsNavigation = showsNavigation
+        self.keepsNavigationMounted = keepsNavigationMounted
         self.showsFeedback = showsFeedback
         self.panelColor = panelColor
         _sizing = State(initialValue: DocumentSidebarSizing(feedbackWidth: initialFeedbackWidth))
@@ -114,11 +117,21 @@ struct DocumentSidebarLayout<Navigation: View, Document: View, Feedback: View>: 
             )
             let widths = sizing.visibleWidths(in: space)
             HStack(spacing: 0) {
-                if showsNavigation {
+                if showsNavigation || keepsNavigationMounted {
+                    // Keep the scroll views laid out while the review sidebar is hidden.
+                    let navigationWidth = showsNavigation ? widths.navigation : sizing.visibleWidths(
+                        in: .init(windowWidth: geometry.size.width, showsFeedback: showsFeedback)
+                    ).navigation
                     navigation
-                        .frame(width: widths.navigation)
+                        .frame(width: navigationWidth)
                         .frame(maxHeight: .infinity)
                         .background(panelColor)
+                        .opacity(showsNavigation ? 1 : 0)
+                        .allowsHitTesting(showsNavigation)
+                        .accessibilityHidden(!showsNavigation)
+                        .frame(width: widths.navigation)
+                }
+                if showsNavigation {
                     divider(.navigation, width: widths.navigation) {
                         sizing.resize(.navigation, to: $0, in: space)
                     }

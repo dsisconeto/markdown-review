@@ -302,21 +302,11 @@ struct ReviewView: View {
         let revision = file.documentRevision
         return DocumentSidebarLayout(
             showsNavigation: navigationVisible && hasNavigation(file),
+            keepsNavigationMounted: true,
             showsFeedback: session.feedbackSidebarVisible && hasFeedback(file),
             panelColor: sidebar
         ) {
-            VStack(spacing: 0) {
-                if !session.tree.isEmpty {
-                    FileSidebar(session: session)
-                        .frame(maxHeight: file.document.sections.isEmpty ? .infinity : 174)
-                }
-                if !file.document.sections.isEmpty {
-                    if !session.tree.isEmpty {
-                        Rectangle().fill(line).frame(height: 1)
-                    }
-                    SectionSidebar(file: file).id(file.id)
-                }
-            }
+            ReviewNavigationSidebar(session: session, file: file)
         } document: {
             DocumentCanvas(
                 file: file, commentsEnabled: session.allowsInlineComments(file), saved: file.allAnchors,
@@ -623,75 +613,145 @@ private struct FindingCard: View {
     }
 }
 
-private struct SectionSidebar: View {
-    let file: ReviewFile
+enum ReviewNavigationList {
+    case files, sections
 
-    var body: some View {
-        let sections = file.document.sections
-        let firstLevel = sections.map(\.level).min() ?? 1
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Sumário")
-                .font(.system(size: 17, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 16)
-                .frame(height: 49)
-            Rectangle().fill(line).frame(height: 1)
+    var other: Self { self == .files ? .sections : .files }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    ForEach(sections) { section in
-                        Button {
-                            file.jumpToSection?(section.id)
-                        } label: {
-                            Text(section.title)
-                                .font(.system(size: 12, weight: section.level == firstLevel ? .semibold : .regular))
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(2)
-                                .padding(.leading, 8 + CGFloat(section.level - firstLevel) * 12)
-                                .padding(.trailing, 8)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(section.title)
-                        .accessibilityHint("Vai para esta seção")
-                    }
-                }
-                .padding(10)
-            }
-        }
+    func displayed(hasFiles: Bool, hasSections: Bool) -> Self? {
+        if hasFiles && hasSections { return self }
+        if hasFiles { return .files }
+        if hasSections { return .sections }
+        return nil
     }
 }
 
-private struct FileSidebar: View {
+private struct ReviewNavigationSidebar: View {
     let session: ReviewSession
+    let file: ReviewFile
+    @State private var preferred = ReviewNavigationList.files
 
     var body: some View {
-        let containsText = session.allFiles.contains { $0.sourceURL == nil }
+        let hasFiles = !session.tree.isEmpty
+        let hasSections = !file.document.sections.isEmpty
+        let displayed = preferred.displayed(hasFiles: hasFiles, hasSections: hasSections)
+        let canSwitch = hasFiles && hasSections
         VStack(spacing: 0) {
-            HStack {
-                Text(containsText ? "Documentos" : "Arquivos")
-                    .font(.system(size: 17, weight: .semibold))
+            if hasFiles {
+                header(.files, canSwitch: canSwitch)
+            }
+            if displayed == .sections {
+                header(.sections, canSwitch: canSwitch)
+            }
+
+            // Keep each list at the same size and identity so switching preserves
+            // its native scroll position and the tree's disclosure state.
+            ZStack {
+                if hasFiles {
+                    fileList
+                        .opacity(displayed == .files ? 1 : 0)
+                        .allowsHitTesting(displayed == .files)
+                        .accessibilityHidden(displayed != .files)
+                }
+                if hasSections {
+                    sectionList
+                        .id(file.id)
+                        .opacity(displayed == .sections ? 1 : 0)
+                        .allowsHitTesting(displayed == .sections)
+                        .accessibilityHidden(displayed != .sections)
+                }
+            }
+            .frame(maxHeight: .infinity)
+
+            if canSwitch && displayed == .files {
+                Rectangle().fill(line).frame(height: 1)
+                header(.sections, canSwitch: true)
+            }
+        }
+    }
+
+    private func header(_ list: ReviewNavigationList, canSwitch: Bool) -> some View {
+        let expanded = preferred == list
+        return VStack(spacing: 0) {
+            if canSwitch {
+                Button { preferred = preferred.other } label: {
+                    headerLabel(list, expanded: expanded)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(expanded ? "Expandido" : "Recolhido")
+            } else {
+                headerLabel(list, expanded: nil)
                     .accessibilityAddTraits(.isHeader)
-                Spacer()
+            }
+            if !canSwitch || list == .files || expanded {
+                Rectangle().fill(line).frame(height: 1)
+            }
+        }
+    }
+
+    private func headerLabel(_ list: ReviewNavigationList, expanded: Bool?) -> some View {
+        let containsText = session.allFiles.contains { $0.sourceURL == nil }
+        let title = list == .sections ? "Sumário" : containsText ? "Documentos" : "Arquivos"
+        return HStack(spacing: 8) {
+            if let expanded {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .frame(width: 12)
+                    .foregroundStyle(muted)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .font(.system(size: expanded == nil ? 17 : 13, weight: .semibold))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if list == .files {
                 Text("\(session.allFiles.count)")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(muted)
-                    .accessibilityLabel("\(session.allFiles.count) \(containsText ? "documentos" : "arquivos")")
+                    .accessibilityLabel("\(session.allFiles.count) \(title.lowercased())")
             }
-            .padding(.horizontal, 16)
-            .frame(height: 59)
-            Rectangle().fill(line).frame(height: 1)
+        }
+        .padding(.horizontal, expanded == nil ? 16 : 12)
+        .frame(height: expanded == nil ? (list == .files ? 59 : 49) : 38)
+    }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(session.tree) { node in
-                        FileTreeRow(node: node, session: session)
+    private var sectionList: some View {
+        let sections = file.document.sections
+        let firstLevel = sections.map(\.level).min() ?? 1
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 3) {
+                ForEach(sections) { section in
+                    Button {
+                        file.jumpToSection?(section.id)
+                    } label: {
+                        Text(section.title)
+                            .font(.system(size: 12, weight: section.level == firstLevel ? .semibold : .regular))
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(2)
+                            .padding(.leading, 8 + CGFloat(section.level - firstLevel) * 12)
+                            .padding(.trailing, 8)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .help(section.title)
+                    .accessibilityHint("Vai para esta seção")
                 }
-                .padding(10)
             }
+            .padding(10)
+        }
+    }
+
+    private var fileList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(session.tree) { node in
+                    FileTreeRow(node: node, session: session)
+                }
+            }
+            .padding(10)
         }
     }
 }

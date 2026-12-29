@@ -26,6 +26,8 @@ Use **Comentário geral da revisão** para enviar uma observação sobre o conju
 
 Durante uma revisão, abra **Editar → Buscar…** (⌘F) ou clique na lupa. Use **Neste arquivo** para buscar no documento visível ou **Todos** para incluir os arquivos e as referências carregados. Avance com ⌘G, volte com ⇧⌘G e feche com Esc no campo de busca.
 
+Em uma revisão com vários documentos, a barra de navegação começa com a árvore **Arquivos** ou **Documentos** aberta. Quando o documento tem títulos, clique em qualquer um dos cabeçalhos para alternar entre a árvore e o **Sumário**. Cada lista mantém sua posição de rolagem ao alternar no mesmo documento.
+
 O Markdown abre ocupando a largura disponível. Use **Largura de leitura** no cabeçalho para centralizar o conteúdo e **Largura total** para voltar a ocupar o painel central. A escolha vale para os documentos Markdown da janela atual. Os botões no cabeçalho mostram ou ocultam cada barra lateral. Arraste o divisor ao lado do documento para ajustar a largura da barra. Ao reabri-la, a janela recupera a largura escolhida quando há espaço.
 
 Para examinar uma imagem ou um diagrama renderizado com mais detalhes, clique em **Expandir**. Use **−**, **+** e **Ajustar** para controlar a ampliação; **Fechar** retorna à leitura.
