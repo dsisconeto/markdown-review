@@ -531,8 +531,7 @@ final class ReviewWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.title = session.title
         window.titleVisibility = .hidden
-        window.minSize = formOnly ? NSSize(width: 480, height: 360)
-            : NSSize(width: 795, height: 490)
+        if formOnly { window.minSize = NSSize(width: 480, height: 360) }
         let content = NSHostingView(rootView: ReviewView(
             session: session, open: open,
             finish: { [weak session, weak window] in session?.finish(in: window) },
@@ -544,6 +543,7 @@ final class ReviewWindow: NSWindowController, NSWindowDelegate {
             content.sizingOptions.remove(.minSize)
         }
         window.contentView = content
+        if !formOnly { window.minSize = NSSize(width: 795, height: 490) }
         window.delegate = self
         window.center()
         session.closeWindow = { [weak window] in window?.performClose(nil) }
